@@ -1,0 +1,347 @@
+//! What the person chose, in `settings.json`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::storage::{set_aside, write_atomic, Store};
+use crate::text::words::words;
+use crate::transcription::models;
+
+/// Written in the file. A file without it comes from GHZ Voice 0.1.
+const VERSION: u32 = 2;
+
+const MAX_WORDS: usize = 500;
+const MAX_PHRASES: usize = 200;
+const MAX_SHORT: usize = 200;
+const MAX_PHRASE: usize = 4000;
+
+/// Where speech becomes text.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// Whisper, on this Mac.
+    #[default]
+    Local,
+    /// A service with an OpenAI-compatible address, with the key of the person.
+    Cloud,
+}
+
+/// What happens to the text before it is pasted.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Cleanup {
+    /// Nothing. The words and phrases of the person still apply.
+    Off,
+    /// A few rules, on this Mac: see `cleanup/basic.rs`.
+    #[default]
+    Basic,
+    /// A model in Ollama, on this Mac.
+    Ollama,
+    /// The text model of the same service as `Engine::Cloud`.
+    Cloud,
+}
+
+/// "When you hear this, write that."
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Word {
+    pub heard: String,
+    pub written: String,
+}
+
+/// "When I say this, write that text": an address, a signature, a prompt.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Phrase {
+    pub said: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Cloud {
+    pub url: String,
+    pub speech_model: String,
+    pub text_model: String,
+}
+
+impl Default for Cloud {
+    fn default() -> Self {
+        Self {
+            url: "https://api.groq.com/openai/v1".into(),
+            speech_model: "whisper-large-v3-turbo".into(),
+            text_model: "openai/gpt-oss-20b".into(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub engine: Engine,
+    /// The file of the Whisper model, in the `models` folder.
+    pub model: String,
+    /// "auto", or a code of two letters.
+    pub language: String,
+    /// `None`: the app chooses, see `audio/devices.rs`.
+    pub microphone: Option<String>,
+    pub cloud: Cloud,
+    pub cleanup: Cleanup,
+    /// Empty: the first model that Ollama has.
+    pub ollama_model: String,
+    pub paste: bool,
+    pub restore_clipboard: bool,
+    /// Linux: Ctrl+Shift+V where the desktop hides the app. For who dictates mostly in terminals.
+    pub paste_shifted: bool,
+    /// "Press enter", at the end of a dictation, presses Return. It can send a message.
+    pub say_enter: bool,
+    pub keep_history: bool,
+    pub open_at_login: bool,
+    /// Press to start, press to stop.
+    pub toggle_key: String,
+    /// Hold to talk. "fn", a shortcut, or empty.
+    pub hold_key: String,
+    /// Writes the last text again.
+    pub again_key: String,
+    pub words: Vec<Word>,
+    pub phrases: Vec<Phrase>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            engine: Engine::default(),
+            model: models::RECOMMENDED.into(),
+            language: "auto".into(),
+            microphone: None,
+            cloud: Cloud::default(),
+            cleanup: Cleanup::default(),
+            ollama_model: String::new(),
+            paste: true,
+            restore_clipboard: true,
+            paste_shifted: false,
+            say_enter: false,
+            keep_history: true,
+            open_at_login: false,
+            // Linux: no fn key for the apps, and some desktops may use Ctrl+Alt+D.
+            toggle_key: if cfg!(target_os = "linux") {
+                "ctrl+alt+g".into()
+            } else {
+                "ctrl+alt+d".into()
+            },
+            hold_key: if cfg!(target_os = "linux") {
+                "ctrl+alt+space".into()
+            } else {
+                "fn".into()
+            },
+            again_key: if cfg!(target_os = "linux") {
+                "ctrl+alt+v".into()
+            } else {
+                "ctrl+cmd+v".into()
+            },
+            words: Vec::new(),
+            phrases: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Reads a file of any version.
+    fn from_json(text: &str) -> serde_json::Result<Self> {
+        let value: Value = serde_json::from_str(text)?;
+        let settings = if value.get("version").is_some() {
+            serde_json::from_value(value)?
+        } else {
+            from_0_1(&value)
+        };
+        Ok(settings.checked())
+    }
+
+    /// Puts every field in a state that the rest of the code can trust.
+    pub fn checked(mut self) -> Self {
+        self.version = VERSION;
+        if !models::is_model_name(&self.model) {
+            self.model = models::RECOMMENDED.into();
+        }
+        let is_code =
+            self.language.len() == 2 && self.language.bytes().all(|b| b.is_ascii_lowercase());
+        if !is_code {
+            self.language = "auto".into();
+        }
+        for field in [
+            &mut self.cloud.url,
+            &mut self.cloud.speech_model,
+            &mut self.cloud.text_model,
+            &mut self.ollama_model,
+        ] {
+            *field = cut(field, MAX_SHORT);
+        }
+        for word in &mut self.words {
+            word.heard = cut(&word.heard, MAX_SHORT);
+            word.written = cut(&word.written, MAX_SHORT);
+        }
+        self.words
+            .retain(|w| !words(&w.heard).is_empty() && !w.written.is_empty());
+        self.words.truncate(MAX_WORDS);
+        for phrase in &mut self.phrases {
+            phrase.said = cut(&phrase.said, MAX_SHORT);
+            phrase.text = phrase.text.chars().take(MAX_PHRASE).collect();
+        }
+        self.phrases
+            .retain(|p| !words(&p.said).is_empty() && !p.text.trim().is_empty());
+        self.phrases.truncate(MAX_PHRASES);
+        self
+    }
+
+    pub fn load(store: &Store) -> Self {
+        let path = store.settings();
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Self::default(); // the first start
+        };
+        Self::from_json(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|_| {
+            set_aside(&path);
+            Self::default()
+        })
+    }
+
+    pub fn save(&self, store: &Store) -> anyhow::Result<()> {
+        write_atomic(&store.settings(), &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
+}
+
+/// GHZ Voice 0.1 had two modes. "private" was Whisper and Ollama on the Mac. "external" went
+/// through a paid server that this version does not have: it becomes Whisper on the Mac, and the
+/// app asks for a model. Its keys were already unused: they are not carried over.
+fn from_0_1(old: &Value) -> Settings {
+    let text = |name: &str| old.get(name).and_then(Value::as_str).map(str::to_owned);
+    let pairs = |list: &str, from: &str, to: &str| -> Vec<(String, String)> {
+        let list = old.get(list).and_then(Value::as_array);
+        list.into_iter()
+            .flatten()
+            .filter_map(|e| Some((e.get(from)?.as_str()?.into(), e.get(to)?.as_str()?.into())))
+            .collect()
+    };
+    let mut new = Settings::default();
+    if text("mode").as_deref() == Some("private") {
+        new.model = text("model").unwrap_or(new.model);
+        new.cleanup = Cleanup::Ollama;
+        new.ollama_model = "qwen2.5:3b".into();
+    }
+    new.microphone = text("device_name");
+    new.paste = old.get("auto_paste") != Some(&Value::Bool(false));
+    new.toggle_key = text("hotkey").unwrap_or(new.toggle_key);
+    new.hold_key = text("hotkey_ptt").unwrap_or(new.hold_key);
+    new.words = pairs("dictionary", "pattern", "replacement")
+        .into_iter()
+        .map(|(heard, written)| Word { heard, written })
+        .collect();
+    new.phrases = pairs("snippets", "trigger", "text")
+        .into_iter()
+        .map(|(said, text)| Phrase { said, text })
+        .collect();
+    new
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXTERNAL_0_1: &str = r#"{
+        "language": "auto", "device_name": "Desk mic", "model": "ggml-large-v3-turbo.bin",
+        "provider": "ghz", "api_keys": {"groq": "old-secret"}, "auto_paste": false,
+        "theme": "white", "stt_provider": "groq", "mode": "external",
+        "dictionary": [{"pattern": "post grès", "replacement": "Postgres"}, {"pattern": " ", "replacement": "x"}],
+        "hotkey": "ctrl+alt+k", "hotkey_ptt": "fn",
+        "snippets": [{"trigger": "my address", "text": "1 Example Street"}]
+    }"#;
+
+    #[test]
+    fn the_paid_mode_of_0_1_becomes_whisper_on_this_mac() {
+        let new = Settings::from_json(EXTERNAL_0_1).unwrap();
+        assert_eq!(new.engine, Engine::Local);
+        assert_eq!(new.cleanup, Cleanup::Basic);
+        assert_eq!(new.model, models::RECOMMENDED);
+        assert_eq!(new.microphone.as_deref(), Some("Desk mic"));
+        assert!(!new.paste);
+        assert_eq!(new.toggle_key, "ctrl+alt+k");
+        assert_eq!(new.words.len(), 1, "an empty word is dropped");
+        assert_eq!(new.words[0].written, "Postgres");
+        assert_eq!(new.phrases[0].said, "my address");
+    }
+
+    #[test]
+    fn a_key_of_0_1_is_never_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        std::fs::write(store.settings(), EXTERNAL_0_1).unwrap();
+        Settings::load(&store).save(&store).unwrap();
+        let written = std::fs::read_to_string(store.settings()).unwrap();
+        assert!(!written.contains("old-secret"));
+        assert!(!written.contains("api_keys"));
+    }
+
+    #[test]
+    fn the_private_mode_of_0_1_keeps_its_model_and_ollama() {
+        let old = r#"{"mode": "private", "model": "ggml-large-v3-turbo.bin"}"#;
+        let new = Settings::from_json(old).unwrap();
+        assert_eq!(new.engine, Engine::Local);
+        assert_eq!(new.model, "ggml-large-v3-turbo.bin");
+        assert_eq!(new.cleanup, Cleanup::Ollama);
+        assert_eq!(new.ollama_model, "qwen2.5:3b");
+    }
+
+    #[test]
+    fn what_is_saved_is_read_back_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        assert_eq!(Settings::load(&store), Settings::default());
+        let mine = Settings {
+            engine: Engine::Cloud,
+            language: "fr".into(),
+            keep_history: false,
+            phrases: vec![Phrase {
+                said: "sign".into(),
+                text: "Best,\nSam".into(),
+            }],
+            ..Settings::default()
+        };
+        mine.save(&store).unwrap();
+        assert_eq!(Settings::load(&store), mine);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        std::fs::write(store.settings(), "{ not json").unwrap();
+        assert_eq!(Settings::load(&store), Settings::default());
+        let kept = std::fs::read_dir(dir.path()).unwrap().flatten().next();
+        let kept = std::fs::read_to_string(kept.unwrap().path()).unwrap();
+        assert_eq!(kept, "{ not json");
+    }
+
+    #[test]
+    fn values_out_of_bounds_are_corrected() {
+        let odd = Settings {
+            model: "../../secrets.bin".into(),
+            language: "english please".into(),
+            words: vec![
+                Word {
+                    heard: "x".repeat(900),
+                    written: "y".into()
+                };
+                900
+            ],
+            ..Settings::default()
+        }
+        .checked();
+        assert_eq!(odd.model, models::RECOMMENDED);
+        assert_eq!(odd.language, "auto");
+        assert_eq!(odd.words.len(), MAX_WORDS);
+        assert_eq!(odd.words[0].heard.len(), MAX_SHORT);
+    }
+}

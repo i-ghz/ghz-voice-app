@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=GHZ Voice
+Exec=ghz-voice
+Icon=ghz-voice
+NoDisplay=true

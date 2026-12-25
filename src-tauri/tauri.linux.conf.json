@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "linux": {
+      "deb": {
+        "depends": ["libasound2", "xclip", "xdotool", "wl-clipboard"],
+        "recommends": ["wtype", "libsecret-tools", "xdg-desktop-portal"],
+        "files": {
+          "/usr/share/applications/com.ghz.voice.desktop": "linux/com.ghz.voice.desktop"
+        }
+      },
+      "rpm": {
+        "depends": ["alsa-lib", "xclip", "xdotool", "wl-clipboard"],
+        "recommends": ["wtype", "libsecret", "xdg-desktop-portal"],
+        "files": {
+          "/usr/share/applications/com.ghz.voice.desktop": "linux/com.ghz.voice.desktop"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "ghz-voice",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "check:public": "node scripts/check-public.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "bench": "node scripts/bench.mjs",
+    "preview": "node scripts/serve.mjs",
+    "notices": "node scripts/notices.mjs",
+    "pictures": "node scripts/pictures.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4",
+    "playwright": "1.65.1"
+  }
+}

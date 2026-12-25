@@ -1,0 +1,50 @@
+/* Every colour, size and curve of the two windows. One theme: black. Inside a white block, the
+   same names are turned over, so nothing else needs a second version. */
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("fonts/SchibstedGrotesk.woff2") format("woff2");
+  font-weight: 400 900;
+}
+
+:root {
+  color-scheme: dark;
+
+  --bg: #000;
+  --raised: #0c0c0c; /* fields, lists, dialogs */
+  --hover: #1a1a1a; /* under the pointer */
+  --fg: #fff;
+  --fg-2: #b0b0b0; /* sentences under a title: 9.7:1 on black */
+  --fg-3: #868686; /* names of columns, placeholders: 5.7:1 */
+  --line: #262626; /* separates */
+  --line-strong: #6a6a6a; /* the edge of a control: 3.9:1 */
+
+  /* The letters that this font does not have come from macOS. */
+  --font: "Schibsted Grotesk", -apple-system, "Helvetica Neue", sans-serif;
+  --fs-note: 0.8125rem;
+  --fs-body: 0.9375rem;
+  --fs-title: 1.25rem;
+  --fs-heading: 2rem;
+
+  --r-field: 10px;
+  --r-block: 16px;
+  --r-pill: 999px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 160ms;
+}
+
+.block,
+#notice {
+  --bg: #fff;
+  --raised: #f3f3f3;
+  --hover: #e8e8e8;
+  --fg: #000;
+  --fg-2: #4a4a4a;
+  --fg-3: #6b6b6b;
+  --line: #dcdcdc;
+  --line-strong: #868686;
+
+  background: var(--bg);
+  color: var(--fg);
+}

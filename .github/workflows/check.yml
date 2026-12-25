@@ -1,0 +1,35 @@
+# The whole check, then a build of the app. This can run code that strangers wrote, so it has no
+# secret, it can only read this repository, and each action is fixed to a commit.
+name: Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: # a new push stops the run of the one before
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: rustup toolchain install 1.94.1 --profile minimal --component clippy,rustfmt && rustup default 1.94.1
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm run check
+      - run: npm run build
