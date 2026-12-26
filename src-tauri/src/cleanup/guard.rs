@@ -10,6 +10,12 @@ pub fn only_text(text: &str) -> String {
     text.chars().filter(is_text).collect()
 }
 
+/// On one line. In a terminal, a new line runs what is before it.
+pub fn one_line(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join(" ")
+}
+
 /// Takes away what a model can put around its answer.
 pub fn unwrap(answer: &str) -> &str {
     let mut text = answer.trim();

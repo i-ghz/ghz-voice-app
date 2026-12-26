@@ -170,6 +170,7 @@ To remove everything, quit the app, then delete:
 - macOS says that a password is being typed as long as an app asks for it. Some terminals can ask all the time ("Secure Keyboard Entry"): what you dictate then is written, and not kept in the history.
 - The clipboard comes back two seconds after the paste. An app that reads it later than that would paste what you had copied before. If you press Command V yourself in these two seconds, you get the dictation.
 - The text waits until you let go of Shift, Control and Option: with them, Command V is another shortcut. After 30 seconds it is copied instead.
+- In a terminal, a dictation is written on one line, because a new line can run a command. Your own phrases keep their lines. The app knows the usual terminals, and not the one inside a code editor: there, a text model can still write a new line.
 - The first private versions (0.1) had the same identifier, `com.ghz.voice`, and the same data folder. If you have one, quit it before you open this one, and delete it: only one of them runs at a time, and both write in the same files.
 - Only the app of the release is notarised by Apple. One that you build opens on your Mac. On another Mac, macOS blocks it until its owner allows it in System Settings, Privacy & Security.
 

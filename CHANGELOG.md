@@ -30,6 +30,7 @@ The paste:
 - The text waits until you let go of Shift, Control and Option: with them, Command V was another shortcut, and nothing was written.
 - Command V says that it is the left Command key, for the apps that only look at that one, like the ones made with Flutter.
 - The clipboard comes back after two seconds, for the apps that are slow to read it, and the text is marked to stay out of the history of Spotlight.
+- In a terminal, a new line that a text model or a service wrote becomes a space: it could run a command. The new lines of your own phrases stay.
 - An app that you closed while you were talking is not started again: the text is in the clipboard.
 
 The window:

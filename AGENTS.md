@@ -154,6 +154,7 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - macOS turns the fn watcher off after a sleep. The callback turns it on again, and `guard.rs` starts a new one, because macOS can also say nothing. Do not ask `CGEventTapIsEnabled` in a loop: in another app, that stopped the whole Mac after some days ([Handy 1827](https://github.com/cjpais/Handy/issues/1827)).
 - macOS accepts a shortcut that it keeps for itself, like Command Space, and never tells that it was pressed. `places.rs` reads its list.
 - An event of the modifier keys can come from a program. Only the fn key itself says where fn is: `Held::after`.
+- In a terminal, a new line can run a command. `clean` takes away the ones that a model or a service wrote, before it writes the phrases of the person.
 - A click on the bar brings GHZ Voice in front. `By::Click` makes the text go to the app that was there before.
 - WebKit does not give the keyboard to a button that is clicked. Call `focus()` when it matters.
 - In `src/main.js`, `draw` waits while a list is open (`data-busy`) and between the two halves of a click.
