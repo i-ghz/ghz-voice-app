@@ -15,8 +15,8 @@ use crate::front_app::{self, App};
 use crate::history::Entry;
 use crate::last::{self, Last};
 use crate::log::note;
-use crate::service::Service;
-use crate::settings::{Engine, Settings};
+use crate::service::{self, Service};
+use crate::settings::{Cleanup, Engine, Settings};
 use crate::state::AppState;
 use crate::text::silence::said_nothing;
 use crate::transcription::{local, Heard};
@@ -271,8 +271,13 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     written
 }
 
-/// Fails before the person talks for nothing, and warms the model up while they talk.
+/// Fails before the person talks for nothing, and warms the models up while they talk.
 fn ready(state: &AppState, settings: &Settings) -> Result<(), Failure> {
+    if settings.cleanup == Cleanup::Ollama {
+        let (client, model) = (state.ollama.clone(), settings.ollama_model.clone());
+        // A problem comes back when there is a text to correct.
+        thread::spawn(move || ollama::warm_up(&client, ollama::URL, &model));
+    }
     match settings.engine {
         Engine::Cloud => {
             Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
@@ -302,8 +307,8 @@ fn hear(state: &AppState, settings: &Settings, sound: &Sound) -> Result<Heard, F
         }
         Engine::Cloud => {
             let service = Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
-            let text =
-                service.transcribe(&settings.cloud.speech_model, &sound.samples, language)?;
+            let model = &settings.cloud.speech_model;
+            let text = service.transcribe(model, &sound.samples, language, service::PATIENCE)?;
             Ok(Heard {
                 text,
                 language: language.map(str::to_owned),

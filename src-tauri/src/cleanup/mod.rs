@@ -9,6 +9,8 @@ mod spoken;
 
 pub use spoken::take_enter;
 
+use std::time::Duration;
+
 use reqwest::blocking::Client;
 
 use crate::failure::Failure;
@@ -70,6 +72,7 @@ fn corrected(
 ) -> Result<String, Failure> {
     let system = prompt::system(&settings.words, app);
     let user = prompt::user(said);
+    let patience = patience(said);
     let answer = if settings.cleanup == Cleanup::Ollama {
         ollama::ask(
             reach.ollama,
@@ -77,13 +80,14 @@ fn corrected(
             &settings.ollama_model,
             &system,
             &user,
-            ollama::PATIENCE,
+            patience,
         )?
     } else {
         Service::open(reach.service, &settings.cloud.url, reach.keys)?.ask(
             &settings.cloud.text_model,
             &system,
             &user,
+            patience,
         )?
     };
     let answer = guard::only_text(&answer);
@@ -95,6 +99,12 @@ fn corrected(
         ));
     }
     Ok(text.to_owned())
+}
+
+/// How long the text can wait for a model. Then the simple rules are used, and the text is there.
+fn patience(said: &str) -> Duration {
+    let seconds = 6 + said.len() as u64 / 50;
+    Duration::from_secs(seconds.min(30))
 }
 
 /// "OK" and "merci" have nothing to correct: do not wait for a model.
@@ -241,6 +251,12 @@ mod tests {
         let (text, failure) = run(&settings(Cleanup::Ollama), &server.url, "Um, start it");
         assert_eq!(text, "Start it");
         assert!(failure.is_some());
+    }
+
+    #[test]
+    fn a_short_text_does_not_wait_long_for_a_model() {
+        assert_eq!(patience("Start it"), Duration::from_secs(6));
+        assert_eq!(patience(&"a".repeat(10_000)), Duration::from_secs(30));
     }
 
     #[test]
