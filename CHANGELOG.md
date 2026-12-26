@@ -9,7 +9,7 @@ The words:
 - The text comes about twice as fast after the key, and four times as fast after a minute of speech: Whisper starts to read while you talk. Measured on an M4 Max, on sound files.
 - A short last word after a pause is written. Whisper dropped it.
 - The end of the last syllable is recorded when the key comes up a little too soon, and a weak first word is kept.
-- A steady noise, like a fan, is no longer written as a word.
+- A steady noise, like a fan, is no longer written as a word. A short answer in the middle of it is.
 - When a microphone is unplugged or changes its rate, the recording goes on with what is there. A full disk does not stop it.
 - A text model or a service that does not answer holds the text for six to thirty seconds, not sixty. When the speech service fails, Whisper on the Mac writes the dictation if a model is there.
 - A model file that is cut short is refused. It could stop the app.

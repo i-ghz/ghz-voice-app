@@ -48,6 +48,15 @@ pub fn limit(frames: &[f32]) -> f32 {
         .clamp(0.0004, SPEECH_FRAME_RMS)
 }
 
+/// A short answer in a long noise is less than the five hundredths that `quiet_and_loud` leaves out.
+/// A word stays well above the noise for 100 ms, a click does not.
+fn has_a_word(frames: &[f32], quiet: f32) -> bool {
+    const WORD_MS: usize = 100;
+    frames
+        .windows(WORD_MS / FRAME_MS)
+        .any(|word| word.iter().all(|rms| *rms > quiet * 2.0))
+}
+
 pub fn analyze_voice_activity(samples: &[f32], sample_rate: u32) -> VoiceActivity {
     if samples.is_empty() || sample_rate == 0 {
         return VoiceActivity {
@@ -95,7 +104,7 @@ pub fn analyze_voice_activity(samples: &[f32], sample_rate: u32) -> VoiceActivit
         voiced_ms,
         trim_start,
         trim_end,
-        is_steady: loud < quiet * 1.4,
+        is_steady: loud < quiet * 1.4 && !has_a_word(&frames, quiet),
     }
 }
 
@@ -179,16 +188,36 @@ mod tests {
         assert_eq!(analyze_voice_activity(&strong, 16_000).trim_start, 11_200);
     }
 
+    fn fan(loudness: f32, seconds: usize) -> Vec<f32> {
+        let mut seed = 1_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 32768.0 - 1.0
+        };
+        (0..16_000 * seconds).map(|_| next() * loudness).collect()
+    }
+
+    #[test]
+    fn a_short_answer_after_a_long_noise_is_a_voice() {
+        // Ten seconds of a weak noise, with a sound near the end.
+        let is_voice = |ms: usize, loudness: f32| {
+            let mut sound = fan(0.001, 10);
+            let answer = &mut sound[144_000..][..16 * ms];
+            answer.iter_mut().for_each(|s| *s += loudness);
+            has_enough_voice(&analyze_voice_activity(&sound, 16_000))
+        };
+        assert!(is_voice(460, 0.1), "yes");
+        assert!(is_voice(460, 0.002), "yes, from far away");
+        assert!(is_voice(200, 0.1), "ok");
+        assert!(!is_voice(40, 0.5), "a click");
+        assert!(!is_voice(0, 0.0));
+        let long = analyze_voice_activity(&fan(0.001, 300), 16_000);
+        assert!(!has_enough_voice(&long), "five minutes of noise");
+    }
+
     #[test]
     fn a_fan_is_not_a_voice_even_when_it_is_loud() {
-        let noise = |loudness: f32| -> Vec<f32> {
-            let mut seed = 1_u32;
-            let mut next = || {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (seed >> 16) as f32 / 32768.0 - 1.0
-            };
-            (0..48_000).map(|_| next() * loudness).collect()
-        };
+        let noise = |loudness| fan(loudness, 3);
         for loudness in [0.0008, 0.01, 0.3] {
             let activity = analyze_voice_activity(&noise(loudness), 16_000);
             assert!(!has_enough_voice(&activity), "{loudness}");
