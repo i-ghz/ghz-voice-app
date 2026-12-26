@@ -194,28 +194,22 @@ pub fn copy(text: &str) -> Result<()> {
     Board::general().write_text(text, false)
 }
 
-/// Pastes a text in the app that `in_front` puts in front. After an error, copy the text: the
-/// person can paste it.
+/// Pastes a text in the app that `in_front` puts in front, if `is_there` says that it still is when
+/// the keys are pressed. After an error, copy the text: the person can paste it.
 pub fn paste(
     paster: &Arc<Paster>,
     text: &str,
     settings: &Settings,
     in_front: impl FnOnce() -> bool,
+    is_there: impl Fn() -> bool,
 ) -> Result<()> {
-    // With the keys of a shortcut still down, Command V is another shortcut. Before the clipboard is
-    // taken: this can last as long as the next dictation.
-    ensure!(are_up(holds_another, PATIENCE), KEYS_DOWN);
-    let board = Board::general();
-    // Before the app comes in front: a question of macOS about the clipboard would take its place.
-    let lent = if settings.restore_clipboard {
-        paster.lend(&board, text)?
-    } else {
-        board.write_text(text, false)?;
-        None
+    let keys = Keys {
+        is_down: holds_another,
+        patience: PATIENCE,
+        press_v: || press(V.load(Ordering::Acquire), command()),
     };
-    ensure!(in_front(), "the app did not come back in front");
-    press_cmd_v()?;
-    if let Some(ours) = lent {
+    let board = Board::general();
+    if let Some(ours) = paste_on(&board, paster, text, settings, keys, in_front, is_there)? {
         let paster = paster.clone();
         std::thread::spawn(move || {
             std::thread::sleep(TIME_TO_READ);
@@ -223,6 +217,41 @@ pub fn paste(
         });
     }
     Ok(())
+}
+
+/// The keyboard, for a paste. The tests have one that presses nothing.
+struct Keys<D, P> {
+    /// Shift, Control or Option.
+    is_down: D,
+    patience: Duration,
+    press_v: P,
+}
+
+/// Says how to give the clipboard back, once the app had the time to read it.
+fn paste_on(
+    board: &Board,
+    paster: &Paster,
+    text: &str,
+    settings: &Settings,
+    keys: Keys<impl Fn() -> bool, impl FnOnce() -> Result<()>>,
+    in_front: impl FnOnce() -> bool,
+    is_there: impl Fn() -> bool,
+) -> Result<Option<isize>> {
+    // With the keys of a shortcut still down, Command V is another shortcut. Before the clipboard is
+    // taken: this can last as long as the next dictation.
+    ensure!(are_up(&keys.is_down, keys.patience), KEYS_DOWN);
+    // Before the app comes in front: a question of macOS about the clipboard would take its place.
+    let lent = if settings.restore_clipboard {
+        paster.lend(board, text)?
+    } else {
+        board.write_text(text, false)?;
+        None
+    };
+    ensure!(in_front(), "the app did not come back in front");
+    ensure!(are_up(&keys.is_down, keys.patience), KEYS_DOWN);
+    ensure!(is_there(), "another app came in front");
+    (keys.press_v)()?;
+    Ok(lent)
 }
 
 /// The place of the V on a QWERTY, QWERTZ or AZERTY keyboard.
@@ -346,11 +375,6 @@ fn holds_another() -> bool {
     )
 }
 
-fn press_cmd_v() -> Result<()> {
-    ensure!(are_up(holds_another, PATIENCE), KEYS_DOWN);
-    press(V.load(Ordering::Acquire), command())
-}
-
 /// Command, and that it is the left one: some apps, like the ones made with Flutter, only look at
 /// that.
 fn command() -> CGEventFlags {
@@ -358,10 +382,11 @@ fn command() -> CGEventFlags {
     CGEventFlags::CGEventFlagCommand | CGEventFlags::from_bits_retain(LEFT)
 }
 
-/// Return, alone.
-pub fn press_enter(_paster: &Paster) -> Result<()> {
+/// Return, alone, if `is_there` says that the app is still in front.
+pub fn press_enter(_paster: &Paster, is_there: impl Fn() -> bool) -> Result<()> {
     const RETURN: u16 = 0x24;
     ensure!(are_up(holds_another, PATIENCE), KEYS_DOWN);
+    ensure!(is_there(), "another app is in front");
     press(RETURN, CGEventFlags::CGEventFlagNull)
 }
 
@@ -475,6 +500,41 @@ mod tests {
         assert!(are_up(is_down, Duration::from_secs(5)));
         assert_eq!(rounds.get(), -1, "looked until they were up");
         assert!(!are_up(|| true, Duration::from_millis(30)));
+    }
+
+    #[test]
+    fn a_text_never_goes_to_an_app_that_came_in_front_meanwhile() {
+        use std::cell::Cell;
+        let (board, paster) = (Private::new(), Paster::default());
+        // Shift goes down while the app comes in front. `after`: what is in front when it is up.
+        let paste_with = |after: &'static str| {
+            let (front, shift, pressed) = (Cell::new("Mail"), Cell::new(0), Cell::new(None));
+            let keys = Keys {
+                is_down: || {
+                    if shift.get() == 1 {
+                        front.set(after);
+                    }
+                    shift.replace(shift.get().max(1) - 1) > 0
+                },
+                patience: Duration::from_secs(5),
+                press_v: || {
+                    pressed.set(Some(front.get()));
+                    Ok(())
+                },
+            };
+            let in_front = || {
+                shift.set(3);
+                front.get() == "Mail"
+            };
+            let is_there = || front.get() == "Mail";
+            let settings = Settings::default();
+            let done = paste_on(
+                &board, &paster, "Hello.", &settings, keys, in_front, is_there,
+            );
+            (done.is_ok(), pressed.get())
+        };
+        assert_eq!(paste_with("Mail"), (true, Some("Mail")));
+        assert_eq!(paste_with("Messages"), (false, None));
     }
 
     #[test]

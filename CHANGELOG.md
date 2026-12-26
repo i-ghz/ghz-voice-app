@@ -28,6 +28,7 @@ The paste:
 
 - macOS 27.3: the permission to paste has its new name and its new steps. When it is given for a few apps only, the app says so and copies the text. Before, the text was pasted nowhere.
 - The text waits until you let go of Shift, Control and Option: with them, Command V was another shortcut, and nothing was written.
+- When another app comes in front during that wait, neither the text nor Return goes to it: the text is in the clipboard.
 - Command V says that it is the left Command key, for the apps that only look at that one, like the ones made with Flutter.
 - The clipboard comes back after two seconds, for the apps that are slow to read it, and the text is marked to stay out of the history of Spotlight.
 - In a terminal, a new line that a text model or a service wrote becomes a space: it could run a command. The new lines of your own phrases stay.

@@ -463,7 +463,8 @@ fn write(
         None => text.to_owned(),
     };
     let in_front = || front_app::bring_back(target);
-    if let Err(error) = paste::paste(&state.paster, &spaced, settings, in_front) {
+    let is_there = || is_in_front(state, target);
+    if let Err(error) = paste::paste(&state.paster, &spaced, settings, in_front, is_there) {
         copied()?;
         return Err(Failure::new(
             "The text is copied, but it could not be pasted.",
@@ -478,12 +479,14 @@ fn write(
 }
 
 fn press_enter(state: &AppState, target: Option<&App>) -> Result<(), Failure> {
-    let problem = |logged: String| Failure::new("Return could not be pressed.", logged);
     // Somebody can have changed the app in between: Return could then say yes to anything.
-    if target.is_some() && state.front_apps.now().as_ref() != target {
-        return Err(problem("return: another app is in front".to_owned()));
-    }
-    paste::press_enter(&state.paster).map_err(|error| problem(format!("return: {error}")))
+    paste::press_enter(&state.paster, || is_in_front(state, target))
+        .map_err(|error| Failure::new("Return could not be pressed.", format!("return: {error}")))
+}
+
+/// The app is in front now. Without an app, the text goes where the cursor is.
+fn is_in_front(state: &AppState, target: Option<&App>) -> bool {
+    target.is_none() || state.front_apps.now().as_ref() == target
 }
 
 #[cfg(test)]
