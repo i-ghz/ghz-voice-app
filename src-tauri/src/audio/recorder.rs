@@ -393,8 +393,7 @@ mod tests {
         let record = |after: Vec<f32>| {
             let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.2, SECOND));
             let control = Control::default();
-            let started = Instant::now();
-            let recording = thread::scope(|scope| {
+            let (recording, lasted) = thread::scope(|scope| {
                 scope.spawn(|| {
                     stop_after(50, &control, || {
                         for block in after.chunks(160) {
@@ -403,18 +402,18 @@ mod tests {
                         }
                     });
                 });
-                recorder(vec![capture], nothing_else()).listen(&control, |_| {}, |_, _| {})
+                let recorder = recorder(vec![capture], nothing_else());
+                let started = Instant::now();
+                let recording = recorder.listen(&control, |_| {}, |_, _| {});
+                (recording, started.elapsed()) // not the time of the thread that talks
             });
-            (
-                recording.captures[0].archive.samples().len(),
-                started.elapsed(),
-            )
+            (recording.captures[0].archive.samples().len(), lasted)
         };
         let half_a_word = [vec![0.2; SECOND / 10], vec![0.0; SECOND / 2]].concat();
         let (heard, _) = record(half_a_word);
         assert!(heard >= SECOND * 11 / 10, "{heard}");
-        // Somebody else goes on talking: it ends all the same.
-        let (_, lasted) = record(vec![0.2; SECOND]);
+        // Somebody else goes on talking, for two seconds: it ends all the same.
+        let (_, lasted) = record(vec![0.2; 2 * SECOND]);
         assert!(lasted < Duration::from_millis(1300), "{lasted:?}");
     }
 
