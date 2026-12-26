@@ -113,7 +113,8 @@ src-tauri/
                           hands_free.rs what a press means
     audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound in memory,
                           recorder.rs the whole recording, analysis.rs where the voice is, convert.rs rate and WAV
-    transcription/        local.rs Whisper, models.rs the list and the downloads
+    transcription/        local.rs Whisper, ahead.rs what it does while the person still talks,
+                          models.rs the list and the downloads
     cleanup/              mod.rs the order of things, basic.rs the rules, repair.rs what the person took back,
                           spoken.rs the signs and the lines that are said,
                           cases.json the dictations of the tests, prompt.rs and guard.rs around a text model, ollama.rs
@@ -140,6 +141,9 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - `reqwest::blocking` stops the program when it is used in an `async` function. `away` avoids that too.
 - Whisper takes ten to twenty seconds the first time it runs on a Mac, because macOS prepares its Metal code. `get_ready` does it after a download. Later starts are quick.
 - The model is loaded when the app starts and when a recording starts, and goes away after two minutes without one: `Whisper` in `local.rs`. The state of whisper.cpp is kept with it between two dictations.
+- Finding the language takes Whisper as long as reading thirty seconds of sound, and the time after the key was mostly that. `ahead.rs` does it while the person talks.
+- Do not shorten what Whisper reads with `audio_ctx`. It is three to four times faster, and it was tried: it repeats sentences, invents some on a short word, and translates.
+- whisper.cpp stops the whole program on some errors, and Rust cannot catch it. That is why `open` in `local.rs` looks at the size of a model first, and why `GGML_METAL_NO_RESIDENCY` is set: without it, the app would stop with an error each time it quits with a model loaded.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
 - macOS turns the fn watcher off after a sleep. The callback turns it on again.

@@ -168,6 +168,32 @@ pub fn transcribe(
     language: Option<&str>,
     hint: &str,
 ) -> Result<Heard, Failure> {
+    sentences(model, samples, language, hint).map(heard)
+}
+
+pub fn heard(sentences: Vec<Sentence>) -> Heard {
+    let text: String = sentences.iter().map(|sentence| &*sentence.text).collect();
+    Heard {
+        text: text.trim().to_owned(),
+        language: sentences.into_iter().next().and_then(|s| s.language),
+    }
+}
+
+/// What Whisper writes between two of its times: a sentence, or a part of a long one.
+pub struct Sentence {
+    /// With the space before it.
+    pub text: String,
+    /// Where it ends in the sound, in samples. Not exact.
+    pub end: usize,
+    pub language: Option<String>,
+}
+
+pub fn sentences(
+    model: &Model,
+    samples: &[f32],
+    language: Option<&str>,
+    hint: &str,
+) -> Result<Vec<Sentence>, Failure> {
     run(model, samples, language, hint)
         // After an error the kept state is gone: once more, with a new one.
         .or_else(|_| run(model, samples, language, hint))
@@ -203,7 +229,30 @@ fn failed(error: whisper_rs::WhisperError) -> anyhow::Error {
     anyhow!("{error:?}")
 }
 
-fn run(model: &Model, samples: &[f32], language: Option<&str>, hint: &str) -> Result<Heard> {
+/// How sure Whisper must be of a language for it to be used without looking again.
+const SURE: f32 = 0.8;
+
+/// The language of a voice, as a code of two letters. `None`: not sure, or it failed.
+pub fn find_language(model: &Model, samples: &[f32]) -> Option<String> {
+    let found = with_state(model, |state| {
+        let threads = THREADS as usize;
+        state
+            .pcm_to_mel(&padded(samples), threads)
+            .map_err(failed)?;
+        state.lang_detect(0, threads).map_err(failed)
+    });
+    let (id, chances) = found.ok()?;
+    let is_sure = usize::try_from(id).is_ok_and(|id| chances.get(id) >= Some(&SURE));
+    let name = is_sure.then(|| whisper_rs::get_lang_str(id)).flatten();
+    name.map(str::to_owned)
+}
+
+fn run(
+    model: &Model,
+    samples: &[f32],
+    language: Option<&str>,
+    hint: &str,
+) -> Result<Vec<Sentence>> {
     let mut parameters = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     parameters.set_n_threads(THREADS);
     parameters.set_translate(false);
@@ -219,20 +268,24 @@ fn run(model: &Model, samples: &[f32], language: Option<&str>, hint: &str) -> Re
     parameters.set_print_realtime(false);
     parameters.set_print_timestamps(false);
 
-    let (mut text, language) = with_state(model, |state| {
+    let sentences = with_state(model, |state| {
         state.full(parameters, &padded(samples)).map_err(failed)?;
-        let mut text = String::new();
-        for segment in state.as_iter() {
-            text.push_str(&segment.to_str_lossy().map_err(failed)?);
-        }
-        Ok((text, state.full_lang_id_from_state()))
+        let language = whisper_rs::get_lang_str(state.full_lang_id_from_state());
+        let sentence = |segment: whisper_rs::WhisperSegment| {
+            Ok(Sentence {
+                text: segment.to_str_lossy().map_err(failed)?.into_owned(),
+                // In hundredths of a second.
+                end: segment.end_timestamp().max(0) as usize * convert::RATE as usize / 100,
+                language: language.map(str::to_owned),
+            })
+        };
+        state.as_iter().map(sentence).collect::<Result<Vec<_>>>()
     })?;
-    if is_hint(&text, hint) {
-        text.clear();
-    }
-    Ok(Heard {
-        text: text.trim().to_owned(),
-        language: whisper_rs::get_lang_str(language).map(str::to_owned),
+    let text: String = sentences.iter().map(|sentence| &*sentence.text).collect();
+    Ok(if is_hint(&text, hint) {
+        Vec::new()
+    } else {
+        sentences
     })
 }
 

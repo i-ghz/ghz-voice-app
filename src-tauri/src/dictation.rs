@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
-use crate::audio::recorder::{Control, Recorder, Sound};
+use crate::audio::recorder::{Control, Recorder, Recording};
 use crate::cleanup::{self, ollama, Reach};
 use crate::events::{self, Phase};
 use crate::failure::Failure;
@@ -19,7 +19,8 @@ use crate::service::{self, Service};
 use crate::settings::{Cleanup, Engine, Settings};
 use crate::state::AppState;
 use crate::text::silence::said_nothing;
-use crate::transcription::{local, Heard};
+use crate::transcription::ahead::{self, Ahead};
+use crate::transcription::{local, models, Heard};
 use crate::{hotkey, paste, permissions, windows};
 
 /// What started a dictation.
@@ -171,10 +172,18 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     let open_ms = started.elapsed().as_millis();
     windows::show_pill(app);
     paste::find_v(app);
-    let recorder = opened?;
+    let (recorder, mut ahead) = opened?;
     hotkey::take_escape(app, true);
     events::phase(app, Phase::Listening);
-    let recording = recorder.listen(control, |level| events::level(app, level), |_, _| {});
+    let recording = recorder.listen(
+        control,
+        |level| events::level(app, level),
+        |all, is_kept| {
+            if let Some(ahead) = &mut ahead {
+                ahead.hear(all, is_kept);
+            }
+        },
+    );
     control.stop.store(true, Ordering::Release); // a silence can end it too: `is_listening`
     if control.cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -187,14 +196,16 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     events::phase(app, Phase::Writing);
     // One text at a time, in the order they were said.
     let _turn = state.writing.lock();
-    let sound = recording.sound(0)?;
-    let sound_ms = ended.elapsed().as_millis();
-    let heard = hear(&state, &settings, &sound);
+    let heard = hear(&state, &settings, &recording, ahead);
+    drop(recording);
     // Before anything else: neither a problem nor a clean-up matters any more.
     if control.cancel.load(Ordering::Acquire) {
         return Ok(());
     }
-    let heard = heard?;
+    let (heard, problem) = heard?;
+    if let Some(problem) = problem {
+        events::notice(app, &problem);
+    }
     let heard_ms = ended.elapsed().as_millis();
     let no_words = || {
         Failure::new(
@@ -202,7 +213,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
             NO_WORDS,
         )
     };
-    if said_nothing(&heard.text, sound.voiced_ms) {
+    if heard.text.is_empty() {
         return Err(no_words());
     }
     let reach = Reach {
@@ -237,9 +248,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     let written = write(&state, &settings, &text, enter, target.as_ref());
     // Times only, never a word: see log.rs.
     note(format!(
-        "timing: microphone {open_ms} ms, voice {} ms, sound {sound_ms} ms, words {} ms, clean-up {} ms, paste {} ms, total {} ms",
-        sound.voiced_ms,
-        heard_ms - sound_ms,
+        "timing: microphone {open_ms} ms, words {heard_ms} ms, clean-up {} ms, paste {} ms, total {} ms",
         cleaned_ms - heard_ms,
         ended.elapsed().as_millis() - cleaned_ms,
         ended.elapsed().as_millis(),
@@ -272,9 +281,9 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     written
 }
 
-/// Opens the microphone, and warms the models up while the person talks. Fails before they talk
-/// for nothing.
-fn open(state: &AppState, settings: &Settings) -> Result<Recorder, Failure> {
+/// Opens the microphone, and prepares what is needed after it. Fails before the person talks for
+/// nothing.
+fn open(state: &AppState, settings: &Settings) -> Result<(Recorder, Option<Ahead>), Failure> {
     let path = state.store.models().join(&settings.model);
     match settings.engine {
         Engine::Cloud => {
@@ -291,33 +300,74 @@ fn open(state: &AppState, settings: &Settings) -> Result<Recorder, Failure> {
         // A problem comes back when there is a text to correct.
         thread::spawn(move || ollama::warm_up(&client, ollama::URL, &model));
     }
-    if settings.engine == Engine::Local {
-        let whisper = state.whisper.clone();
-        // A problem comes back from `hear`, which asks for the same model.
-        thread::spawn(move || whisper.load(&path).map(|_| ()));
-    }
-    Ok(recorder)
+    let ahead = (settings.engine == Engine::Local).then(|| {
+        let hint = local::hint(&settings.words);
+        Ahead::start(state.whisper.clone(), path, chosen(settings), hint)
+    });
+    Ok((recorder, ahead))
 }
 
-fn hear(state: &AppState, settings: &Settings, sound: &Sound) -> Result<Heard, Failure> {
-    let language = Some(settings.language.as_str()).filter(|language| *language != "auto");
-    match settings.engine {
-        Engine::Local => {
-            let model = state
-                .whisper
-                .load(&state.store.models().join(&settings.model))?;
-            let hint = local::hint(&settings.words);
-            local::transcribe(&model, &sound.samples, language, &hint)
-        }
-        Engine::Cloud => {
-            let service = Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
-            let model = &settings.cloud.speech_model;
-            let text = service.transcribe(model, &sound.samples, language, service::PATIENCE)?;
-            Ok(Heard {
+/// The language of the settings. `None`: Whisper finds it.
+fn chosen(settings: &Settings) -> Option<String> {
+    Some(settings.language.clone()).filter(|language| language != "auto")
+}
+
+/// A service that is slower than this loses its turn, when Whisper can do it here.
+const SERVICE_PATIENCE: Duration = Duration::from_secs(20);
+
+/// The words of a recording, empty when there are none, and something to tell the person.
+fn hear(
+    state: &AppState,
+    settings: &Settings,
+    recording: &Recording,
+    ahead: Option<Ahead>,
+) -> Result<(Heard, Option<String>), Failure> {
+    let path = state.store.models().join(&settings.model);
+    let chosen = chosen(settings);
+    let ready = ahead.map(Ahead::finish).unwrap_or_default();
+    let rest = match recording.sound(ready.samples) {
+        Ok(rest) => Some(rest),
+        Err(_) if !ready.text.is_empty() => None, // a silence after the last piece
+        Err(failure) => return Err(failure),
+    };
+    let here = |ready, rest| {
+        let model = state.whisper.load(&path)?;
+        let hint = local::hint(&settings.words);
+        let (heard, failure) = ahead::complete(&model, ready, rest, chosen.as_deref(), &hint)?;
+        let told = failure.map(|failure| {
+            note(&failure.logged);
+            "The end could not be read. What was heard before is written.".to_owned()
+        });
+        Ok((heard, told))
+    };
+    let (Engine::Cloud, Some(sound)) = (settings.engine, &rest) else {
+        return here(ready, rest.as_ref());
+    };
+    let is_here = models::is_whole(&path);
+    let patience = if is_here {
+        SERVICE_PATIENCE
+    } else {
+        service::PATIENCE
+    };
+    let service = Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
+    let model = &settings.cloud.speech_model;
+    match service.transcribe(model, &sound.samples, chosen.as_deref(), patience) {
+        Ok(text) if said_nothing(&text, sound.voiced_ms) => Ok((Heard::default(), None)),
+        Ok(text) => Ok((
+            Heard {
                 text,
-                language: language.map(str::to_owned),
-            })
+                language: chosen,
+            },
+            None,
+        )),
+        // What was said is not lost with the network.
+        Err(failure) if is_here => {
+            note(&failure.logged);
+            let told = format!("{} Whisper wrote this on your Mac.", failure.shown);
+            let (heard, _) = here(ready, rest.as_ref()).map_err(|_: Failure| failure)?;
+            Ok((heard, Some(told)))
         }
+        Err(failure) => Err(failure),
     }
 }
 

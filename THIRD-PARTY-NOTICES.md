@@ -6,6 +6,7 @@ GHZ Voice is under the [MIT licence](LICENSE). The app also contains the code of
 
 - [whisper.cpp and ggml](https://github.com/ggml-org/whisper.cpp), MIT: they are inside the package `whisper-rs-sys`.
 - YaRN, MIT, copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng: a few functions of it are inside ggml.
+- No code of [Handy](https://github.com/cjpais/Handy), MIT, copyright (c) 2025 CJ Pais, is in the app. The idea of writing a long dictation in pieces, while the person still talks, comes from it.
 - [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk), the font of the windows, SIL Open Font License 1.1.
 - [The standard library of Rust](https://github.com/rust-lang/rust), MIT or Apache-2.0.
 - The packages below, for a Mac with Apple silicon. Where a package lets us choose, we take the MIT licence. For the ones under MPL-2.0, the link leads to their source code, which is used without a change.
