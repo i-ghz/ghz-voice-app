@@ -52,13 +52,17 @@ export function timeLeft(bytes, { arrived, start, now }) {
   return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
 }
 
-/// `timestamp`: in seconds.
-export function when(timestamp, now = new Date()) {
+/// `timestamp`: in seconds. Share the formats within one list, so a new time zone still takes effect.
+export function when(timestamp, now = new Date(), formats = {}) {
   const date = new Date(timestamp * 1000);
-  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(date.getTime())) return `${date}, ${date}`;
+  formats.time ??= new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const time = formats.time.format(date);
   if (date.toDateString() === now.toDateString()) return `Today, ${time}`;
-  const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year })}, ${time}`;
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const key = sameYear ? "day" : "full";
+  formats[key] ??= new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: sameYear ? undefined : "numeric" });
+  return `${formats[key].format(date)}, ${time}`;
 }
 
 /// For a search: "Réunion" and "reunion" are the same, and so are "cœur" and "coeur".

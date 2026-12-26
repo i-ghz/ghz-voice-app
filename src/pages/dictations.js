@@ -126,10 +126,17 @@ function history(app) {
   const search = h("input", { type: "search", id: "search", placeholder: "Search", "aria-label": "Search in the history", spellcheck: "false" });
   search.value = state.search;
   const list = h("ul", { class: "history" });
+  // Keep the normalized text only while there is a search.
+  const index = new Map();
   const fill = () => {
     const wanted = plain(state.search);
-    const found = all.filter((entry) => plain(`${entry.cleaned} ${entry.raw} ${entry.app_name ?? ""}`).includes(wanted));
-    list.replaceChildren(...found.map((entry) => line(app, entry)));
+    if (!wanted) index.clear();
+    const found = !wanted ? all : all.filter((entry) => {
+      if (!index.has(entry)) index.set(entry, plain(`${entry.cleaned} ${entry.raw} ${entry.app_name ?? ""}`));
+      return index.get(entry).includes(wanted);
+    });
+    const formats = {};
+    list.replaceChildren(...found.map((entry) => line(app, entry, when(entry.timestamp, new Date(), formats))));
     if (!found.length) list.append(h("li", { class: "help" }, "Nothing found."));
   };
   search.addEventListener("input", () => {
@@ -148,14 +155,14 @@ function history(app) {
     list);
 }
 
-function line({ backend, act, notice, refresh }, entry) {
+function line({ backend, act, notice, refresh }, entry, date) {
   const copy = async () => {
     await act(async () => {
       await backend.copy(entry.cleaned);
       notice("Copied.");
     });
   };
-  const where = [when(entry.timestamp), entry.app_name].filter(Boolean).join(", ");
+  const where = [date, entry.app_name].filter(Boolean).join(", ");
   return h("li", {},
     h("p", { class: "text" }, entry.cleaned),
     entry.raw !== entry.cleaned && h("details", {}, h("summary", {}, "What was heard"), h("p", {}, entry.raw)),

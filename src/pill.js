@@ -33,9 +33,11 @@ function parts() {
   ];
 }
 
+let meter;
 function draw() {
   bar.className = state.phase;
   bar.replaceChildren(h("div", { class: "in", role: "status" }, ...parts()));
+  meter = null;
 }
 
 let hiding;
@@ -55,7 +57,10 @@ on("hands-free", () => {
   state.handsFree = true;
   draw();
 });
-on("level", (level) => setLevel(bar, level));
+on("level", (level) => {
+  meter ??= bar.querySelectorAll(".bars i");
+  setLevel(meter, level);
+});
 on("notice", async (notice) => {
   tell(notice);
   const mine = hiding;

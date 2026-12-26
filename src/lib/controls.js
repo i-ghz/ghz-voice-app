@@ -55,8 +55,11 @@ export function select(id, label, options, value, change) {
     type: "button", id, class: "select", role: "combobox",
     "aria-haspopup": "listbox", "aria-expanded": "false", "aria-controls": `${id}-list`, "aria-labelledby": `${id}-label ${id}`,
   }, options[current]?.[1] ?? "");
-  const items = options.map(([v, text], i) =>
-    h("li", { role: "option", id: `${id}-${i}`, "aria-selected": String(i === current), onclick: () => pick(i), onpointermove: () => point(i) }, text));
+  const items = options.map(([, text], i) =>
+    h("li", {
+      role: "option", id: `${id}-${i}`, "aria-selected": String(i === current),
+      onclick: () => pick(i), onpointermove: () => i !== at && point(i),
+    }, text));
   list.append(...items);
   let at = current;
   let typed = "";

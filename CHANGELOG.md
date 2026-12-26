@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A long history is drawn and searched faster.
+
 ## 0.2.0 (2026-12-25)
 
 The first public version. GHZ Voice was a paid app with a server; this one has neither.

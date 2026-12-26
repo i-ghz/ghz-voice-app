@@ -46,6 +46,7 @@ function speech(app) {
 function models(app) {
   const { state, backend, act } = app;
   const { model } = state.settings;
+  const download = state.download && progress(app);
   const remove = (m) => async () => {
     if (!(await confirm(`Delete ${m.name}?`, `This frees ${size(m.bytes)}. You can download it again.`, "Delete"))) return;
     await act(() => backend.deleteModel(m.file));
@@ -54,7 +55,7 @@ function models(app) {
   return h("div", { class: "sub" },
     h("h3", {}, "Model"),
     choice("model", "Whisper model", state.models.map((m) => {
-      const loading = state.download?.file === m.file ? progress(app) : null;
+      const loading = state.download?.file === m.file ? download : null;
       return {
         value: m.file,
         label: m.name,
@@ -66,7 +67,7 @@ function models(app) {
             : button("Download", () => act(() => backend.downloadModel(m.file)), { "aria-label": `Download ${m.name}`, disabled: state.download !== null })),
       };
     }), model, (value) => app.change({ model: value })),
-    state.download && progress(app).bar);
+    download?.bar);
 }
 
 function cleanup(app) {

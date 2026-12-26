@@ -18,7 +18,7 @@ export function h(tag, options = {}, ...children) {
 export function redraw(parent, ...children) {
   const active = document.activeElement;
   const was = active !== parent && parent.contains(active) ? active : null;
-  const path = was && pathTo(parent, was);
+  const path = was && !was.id && pathTo(parent, was);
   const { value, selectionStart, selectionEnd } = was ?? {};
   const scroll = document.scrollingElement.scrollTop;
   parent.replaceChildren(...children.flat().filter(Boolean));
@@ -50,10 +50,11 @@ export function bars() {
   return h("span", { class: "bars", "aria-hidden": "true" }, ...Array.from({ length: 5 }, () => h("i")));
 }
 
-/// `level`: from 0 to 1.
-export function setLevel(element, level) {
-  const shape = [0.45, 0.75, 1, 0.65, 0.4];
-  element.querySelectorAll(".bars i").forEach((bar, i) => {
+const shape = [0.45, 0.75, 1, 0.65, 0.4];
+
+/// `each`: the five bars. `level`: from 0 to 1.
+export function setLevel(each, level) {
+  each.forEach((bar, i) => {
     bar.style.transform = `scaleY(${Math.max(0.16, Math.min(1, level * shape[i] * 1.2))})`;
   });
 }

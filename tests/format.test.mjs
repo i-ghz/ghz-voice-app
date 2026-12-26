@@ -50,8 +50,10 @@ test("a search does not look at capitals or accents", () => {
 
 test("a date says the year only when it is another one", () => {
   const now = new Date(2026, 11, 24, 18, 0);
-  const at = (...date) => when(new Date(...date).getTime() / 1000, now);
+  const formats = {};
+  const at = (...date) => when(new Date(...date).getTime() / 1000, now, formats);
   assert.equal(at(2026, 11, 24, 9, 5), "Today, 09:05");
   assert.equal(at(2026, 10, 2, 23, 30), "2 November, 23:30");
   assert.equal(at(2025, 0, 1, 0, 0), "1 January 2025, 00:00");
+  assert.equal(at(2026, 2, 9, 6, 7), "9 March, 06:07");
 });
