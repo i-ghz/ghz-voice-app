@@ -25,12 +25,24 @@ export function redraw(parent, ...children) {
   document.scrollingElement.scrollTop = scroll;
   if (!was) return;
   const now = was.id ? document.getElementById(was.id) : path.reduce((at, i) => at?.children[i], parent);
-  if (now?.tagName !== was.tagName) return;
+  if (now?.tagName !== was.tagName) return nearest(parent, path ?? [])?.focus({ preventScroll: true });
   now.focus({ preventScroll: true });
   if (isText(now)) {
     now.value = value;
     now.setSelectionRange(selectionStart, selectionEnd);
   }
+}
+
+/// The control to go on from when the one that had the keyboard is gone, a step that is done for
+/// example: the first one of the smallest group that is still there.
+function nearest(parent, path) {
+  const groups = [parent];
+  for (const i of path) {
+    const next = groups[0].children[i];
+    if (!next) break;
+    groups.unshift(next);
+  }
+  return groups.map((group) => group.querySelector("button:enabled, input:enabled")).find(Boolean);
 }
 
 /// The place of an element, from child to child.

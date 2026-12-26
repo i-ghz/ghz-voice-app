@@ -2,6 +2,8 @@
 //! reads: a launch agent on macOS, an autostart entry on Linux.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
+use std::sync::OnceLock;
 
 use anyhow::{anyhow, Result};
 
@@ -55,6 +57,35 @@ fn app() -> Result<String> {
     let app = app.filter(|app| app.extension().is_some_and(|end| end == "app"));
     let app = app.ok_or_else(|| anyhow!("not in an app"))?;
     Ok(app.to_string_lossy().into_owned())
+}
+
+/// The app runs from its disk image, or from the hidden place where macOS puts an app that was
+/// opened in Downloads. It is another place at each start.
+#[cfg(not(target_os = "linux"))]
+pub fn is_misplaced() -> bool {
+    static MISPLACED: OnceLock<bool> = OnceLock::new();
+    *MISPLACED.get_or_init(|| std::env::current_exe().is_ok_and(|path| is_passing(&path)))
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_misplaced() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_passing(program: &Path) -> bool {
+    let is_moved = program
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation");
+    // An app can also live on a second disk: only a disk that cannot be written is an image.
+    is_moved || (program.starts_with("/Volumes") && is_on_read_only_disk(program))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_on_read_only_disk(file: &Path) -> bool {
+    let folder = file.parent().unwrap_or(file);
+    tempfile::tempfile_in(folder)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::ReadOnlyFilesystem)
 }
 
 #[cfg(target_os = "linux")]
@@ -112,5 +143,19 @@ mod tests {
         } else {
             assert!(odd.contains("<string>/Apps/A &amp; B.app</string>"));
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn an_app_that_macos_moved_or_on_its_image_is_not_at_its_place() {
+        let program = "GHZ Voice.app/Contents/MacOS/ghz-voice";
+        let at = |folder: &str| is_passing(&Path::new(folder).join(program));
+        assert!(at("/private/var/folders/x/T/AppTranslocation/0A-1B/d"));
+        assert!(!at("/Applications"));
+        assert!(!at("/Volumes/a disk that is not there"));
+        // The disk of macOS itself cannot be written.
+        assert!(is_on_read_only_disk(Path::new("/x")));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_on_read_only_disk(&dir.path().join("x")));
     }
 }

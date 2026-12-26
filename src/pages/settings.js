@@ -140,5 +140,5 @@ function after(app) {
 const about = ({ act, backend, change, state }) =>
   h("section", {},
     toggle("login", "Open at login", "GHZ Voice is then always ready. Its window stays closed.", state.settings.open_at_login, (value) => change({ open_at_login: value })),
-    h("p", { class: "help" }, "GHZ Voice is free and open source. It has no account, and it sends nothing by itself."),
+    h("p", { class: "help" }, `GHZ Voice ${state.setup.version} is free and open source. It has no account, it sends nothing by itself, and it does not look for updates.`),
     button("Open the data folder", () => act(backend.openDataFolder)));

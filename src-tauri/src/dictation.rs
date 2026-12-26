@@ -389,7 +389,10 @@ fn write(
     if !permissions::accessibility(false) {
         copied()?;
         return Err(Failure::new(
-            "The text is copied. To paste it for you, GHZ Voice needs Accessibility in System Settings.",
+            format!(
+                "The text is copied: press Command V. To paste it for you, GHZ Voice needs “{}”.",
+                permissions::control_page()
+            ),
             "accessibility refused",
         ));
     }
