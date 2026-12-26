@@ -10,6 +10,7 @@ mod audio;
 #[doc(hidden)] // for examples/bench.rs only
 pub mod bench;
 mod cleanup;
+mod clock;
 mod commands;
 mod dictation;
 mod events;

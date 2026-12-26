@@ -5,11 +5,12 @@
 use std::ffi::{c_char, c_int};
 use std::sync::Once;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
 use super::session;
+use crate::clock::Clock;
 use crate::dictation;
 use crate::state::AppState;
 
@@ -22,8 +23,6 @@ const TICK: Duration = Duration::from_secs(2);
 /// Without the permission, macOS is asked again after this many ticks: each time costs a few
 /// messages to another program, and it says itself when a permission changed.
 const PATIENCE: u32 = 15;
-/// The clock of the day against the one that stops while the Mac sleeps.
-const NAP: Duration = Duration::from_secs(5);
 
 /// To call at the start. Once is enough.
 pub fn start(app: &AppHandle) {
@@ -104,29 +103,6 @@ impl Rounds {
     }
 }
 
-/// Says when the Mac slept. `Instant` stops during a sleep, the time of the day does not.
-struct Clock {
-    awake: Instant,
-    day: SystemTime,
-}
-
-impl Clock {
-    fn now() -> Self {
-        Self {
-            awake: Instant::now(),
-            day: SystemTime::now(),
-        }
-    }
-
-    fn slept(&mut self) -> bool {
-        let before = std::mem::replace(self, Self::now());
-        let awake = self.awake.duration_since(before.awake);
-        // Set back by the person or by a time server: not a sleep.
-        let day = self.day.duration_since(before.day).unwrap_or_default();
-        day > awake + NAP
-    }
-}
-
 /// Says when a permission of any app changed. Costs nothing: no other program is asked.
 struct Changes(Option<c_int>);
 
@@ -185,18 +161,6 @@ mod tests {
             Rounds::default().next(false, true, false, false),
             Next::Look
         );
-    }
-
-    #[test]
-    fn a_sleep_is_seen_and_a_clock_set_back_is_not_one() {
-        let hour = Duration::from_secs(3600);
-        let mut clock = Clock::now();
-        assert!(!clock.slept());
-        clock.day -= hour;
-        assert!(clock.slept());
-        assert!(!clock.slept(), "only once");
-        clock.day += hour;
-        assert!(!clock.slept());
     }
 
     #[test]

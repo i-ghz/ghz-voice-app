@@ -22,6 +22,7 @@ The keys:
 - A program that presses Command V while you hold fn does not cut your dictation.
 - When macOS forgets to say that you let go of a shortcut, the recording ends all the same.
 - On the lock screen, a key does not open the microphone, and a dictation ends when you lock the Mac.
+- A sleep ends the dictation. The microphone could come back by itself, or another one, when the Mac woke up. What you said before is written.
 - One shortcut that cannot be had does not stop the others and fn. The app says when macOS keeps one for itself, like Command Space.
 
 The paste:

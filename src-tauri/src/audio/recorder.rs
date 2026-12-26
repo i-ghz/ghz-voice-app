@@ -11,6 +11,7 @@ use super::analysis::{
 use super::archive::Archive;
 use super::capture::{Capture, Level};
 use super::{convert, devices};
+use crate::clock::Clock;
 use crate::failure::Failure;
 
 /// The archive accepts ten seconds more.
@@ -80,6 +81,8 @@ pub struct Recorder {
     captures: Vec<Capture>,
     level: Level,
     open: Open,
+    clock: Clock,
+    slept: bool,
 }
 
 pub struct Recording {
@@ -114,6 +117,8 @@ impl Recorder {
             captures: open(&[])?,
             level,
             open,
+            clock: Clock::now(),
+            slept: false,
         })
     }
 
@@ -134,6 +139,9 @@ impl Recorder {
 
         while !control.is_over() && started.elapsed() < LONGEST {
             thread::sleep(Duration::from_millis(25));
+            if self.slept() {
+                break;
+            }
             self.captures.iter_mut().for_each(Capture::save);
             if self.captures.iter().all(|c| c.problem.is_some()) {
                 replaced += 1;
@@ -168,7 +176,7 @@ impl Recorder {
             show(((loud - SILENCE_LEVEL).max(0.0) * 18.0).sqrt().min(1.0));
         }
         let is_too_long = started.elapsed() >= LONGEST && !control.is_over();
-        if control.stop.load(Ordering::Acquire) {
+        if control.stop.load(Ordering::Acquire) && !self.slept() {
             self.last_word(control);
         }
         show(0.0);
@@ -194,7 +202,7 @@ impl Recorder {
         let lost = Instant::now();
         let before = best(&self.captures).map(|c| c.archive.samples().to_vec());
         let before = before.unwrap_or_default();
-        while !control.is_over() && lost.elapsed() < REPLACE {
+        while !control.is_over() && lost.elapsed() < REPLACE && !self.slept() {
             if let Ok(captures) = (self.open)(&before) {
                 crate::log::note("the recording goes on with another microphone");
                 self.captures = captures;
@@ -205,11 +213,20 @@ impl Recorder {
         false
     }
 
+    /// The Mac slept since the start: the person left, and the microphone does not come back alone.
+    fn slept(&mut self) -> bool {
+        self.slept |= self.clock.slept();
+        self.slept
+    }
+
     fn last_word(&mut self, control: &Control) {
         let asked = Instant::now();
         let (least, most) = LAST_WORD;
         while asked.elapsed() < most && !control.cancel.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(10));
+            if self.slept() {
+                break;
+            }
             self.captures.iter_mut().for_each(Capture::save);
             let mut well = self.captures.iter().filter(|c| c.problem.is_none());
             if asked.elapsed() >= least && well.all(|capture| is_over(&capture.archive)) {
@@ -320,6 +337,8 @@ mod tests {
             captures,
             level,
             open,
+            clock: Clock::now(),
+            slept: false,
         }
     }
 
@@ -371,6 +390,35 @@ mod tests {
         assert_eq!(recording.problem, None);
         let length = recording.sound(0).unwrap().samples.len();
         assert!(length > SECOND * 19 / 10, "{length}");
+    }
+
+    #[test]
+    fn a_sleep_ends_the_recording_and_opens_no_other_microphone() {
+        // At the start, then in the middle of the last word. A microphone that goes on talks to
+        // nobody: what it hears after the sleep is not kept.
+        for (is_there, is_asked) in [(true, false), (false, false), (true, true)] {
+            let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.1, SECOND));
+            if !is_there {
+                capture.unplug(); // it went away with the sleep
+            }
+            let open: Open = Box::new(|_| panic!("nobody asked for a microphone"));
+            let mut recorder = recorder(vec![capture], open);
+            recorder.clock = Clock::before_a_sleep();
+            let control = Control::default();
+            control.stop.store(is_asked, Ordering::Release);
+            control.held.store(true, Ordering::Release);
+            let recording = thread::scope(|scope| {
+                scope.spawn(|| {
+                    thread::sleep(Duration::from_millis(100));
+                    hear(&[0.2; SECOND / 10]);
+                    // For a recording that does not end.
+                    stop_after(1000, &control, || {});
+                });
+                recorder.listen(&control, |_| {}, |_, _| {})
+            });
+            assert_eq!(recording.captures[0].archive.samples().len(), SECOND);
+            assert_eq!(recording.sound(0).unwrap().samples.len(), SECOND);
+        }
     }
 
     #[test]

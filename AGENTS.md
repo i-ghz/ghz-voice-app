@@ -105,6 +105,7 @@ src-tauri/
     login.rs              what opens the app at login, and if the app is at its place
     last.rs               the last text, in memory: to write it again
     storage.rs  log.rs    the data folder and how a file is written; the log
+    clock.rs              if the Mac slept
     failure.rs            a problem, for the person and for the log
     keys.rs               the keychain, and one in memory for the tests
     service.rs            speech and text with an OpenAI-compatible address

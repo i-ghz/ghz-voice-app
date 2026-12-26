@@ -164,7 +164,7 @@ To remove everything, quit the app, then delete:
 - Only for Macs. The window is in English. You can talk in the languages that Whisper knows.
 - Holding fn for something else, such as fn and an arrow, also opens the microphone for a moment. When another key goes down within a second, the recording is thrown away, and so is a touch of fn shorter than 0.28 second.
 - Only the keyboards of Apple tell the Mac about their fn key. On another keyboard, choose a shortcut to hold in Settings, such as Option Space or F5.
-- A dictation stops after five minutes, and says so. When no key is held, it also stops after 30 seconds of silence.
+- A dictation stops after five minutes, and says so. It also stops when the Mac sleeps for more than five seconds and, when no key is held, after 30 seconds of silence.
 - The text comes at the end, not while you talk.
 - Whisper makes mistakes, and can invent a few words on a noise. The app refuses the ones it is known for on a silence.
 - When you did not choose a microphone, the app opens up to four of them for a few seconds and keeps the one that hears you best. It leaves headsets for last, because their sound gets worse when their microphone opens.
