@@ -28,7 +28,7 @@ The tests hold most of these. The first one and the last two are only visible in
 
 - `history.json` and `settings.json` are plain text, and so is a copy that Time Machine makes of them. Another program that runs as you can read them, and so can someone with your open session. Turn the history off if this matters to you.
 - While a text is being pasted, it is in the clipboard for 0.8 second. It carries the mark that asks clipboard managers not to keep it, and some do not look at this mark. With the paste off, or when a paste fails, the text stays in the clipboard, and macOS can offer it to your other Apple devices.
-- Accessibility lets the app press any key in any app. It only presses Command V: `paste.rs`. Whoever can replace the app on your disk gets this right, so keep it in the Applications folder.
+- The permission to paste (Accessibility, or System & App Protection Override since macOS 27.3) lets the app press any key in any app. It only presses Command V, and Return if you turn that on: `paste.rs`. Whoever can replace the app on your disk gets this right, so keep it in the Applications folder.
 - The app is signed without an identity ("ad hoc") when you build it. macOS cannot tell who made it.
 - A service that you choose receives your voice or your text. What it does with them is between you and it.
 - A text model can change the meaning of what you said, or follow an instruction that you dictated. The app refuses the answers that look like a reply or that are too long or too short, and cannot see the others.

@@ -3,6 +3,13 @@
 ## Unreleased
 
 - A long history is drawn and searched faster.
+- macOS 27.3: the permission to paste has its new name and its new steps. When it is given for a few apps only, the app says so and copies the text. Before, the text was pasted nowhere.
+- The first page explains more: a permission that was taken back, a restart that macOS waits for, an app that runs from its disk image, fn that macOS also uses, a download that failed. It keeps the last message of the bar.
+- "Copy only" and "Do without" start without the permission to paste or the one for fn.
+- One value of `settings.json` that cannot be read no longer resets the others, the dictionary and the phrases. The app says what happened.
+- A change of the settings that cannot be saved also gives back the old shortcuts.
+- With the keyboard, a step that is done leads to the next one.
+- The settings show the version.
 
 ## 0.2.0 (2026-12-25)
 

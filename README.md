@@ -1,10 +1,8 @@
 # GHZ Voice
 
-Hold the fn key, talk, let go: the text is written where your cursor is, in any app of your Mac. Whisper turns your voice into text on the Mac itself, so once its model is downloaded it works offline, and your voice is not sent anywhere.
+Hold the fn key, talk, let go: the text is written where your cursor is, in any app of your Mac.
 
-It is free, under the [MIT licence](LICENSE), with no account and no server. The code is small enough to read, and laid out so that [a coding agent can change it](#build-on-it).
-
-It was published once, and nobody maintains it: no fix will come, and nobody answers questions here. Fork it, and carry on from your copy.
+Whisper turns your voice into text on the Mac itself. Once its model is downloaded, it works offline and your voice is not sent anywhere. The app is free, under the [MIT licence](LICENSE), with no account and no server.
 
 ![The main window: how to talk, then the last dictations](docs/window.png)
 
@@ -13,46 +11,104 @@ A small bar at the bottom of the screen shows that it is listening:
 <img src="docs/bar.png" width="320" alt="The bar: a voice, the word Listening, and a Stop button">
 
 - [Install it](#install-it)
-- [What it does](#what-it-does)
+- [Your first dictation](#your-first-dictation)
 - [What macOS asks, and why](#what-macos-asks-and-why)
+- [When something does not work](#when-something-does-not-work)
+- [What it does](#what-it-does)
 - [What leaves your Mac](#what-leaves-your-mac)
 - [Where your data is](#where-your-data-is)
 - [Limits](#limits)
 - [Not tried yet](#not-tried-yet)
-- [Build on it](#build-on-it)
+- [Contribute, or build on it](#contribute-or-build-on-it)
+
+This version is published as it is. Nobody maintains the project or answers questions here: fork it, and carry on from your copy.
 
 ## Install it
 
-Download the `.dmg` of [the last release](https://github.com/i-ghz/ghz-voice-app/releases/latest), open it, and drag GHZ Voice to your Applications folder. It is signed by GHZ Creative F.Z.E and notarised by Apple. You need a Mac with Apple silicon, and macOS 13 or later.
+You need a Mac with Apple silicon, and macOS 13 or later.
 
-Or build it, which takes a few minutes. You need:
+1. Download the `.dmg` of [the last release](https://github.com/i-ghz/ghz-voice-app/releases/latest). It is signed by GHZ Creative F.Z.E and notarised by Apple.
+2. Open it, and drag GHZ Voice to your Applications folder.
+3. Open GHZ Voice from Applications, not from the disk image: macOS can forget what you allow to an app that runs from there.
 
-- the command line tools of Apple: `xcode-select --install`
-- [Rust](https://rustup.rs) 1.94 or later
-- [Node](https://nodejs.org) 24
-- CMake, for whisper.cpp: `brew install cmake`
+You can also [build it yourself](#build-it-yourself).
+
+## Your first dictation
+
+The first page of the app lists what is left to do, and each line has its button. You can do the others while the model downloads.
+
+1. **Download a Whisper model.** The app suggests the second one of this list.
+
+   | Model | Download | For |
+   | --- | --- | --- |
+   | Base | 148 MB | an older Mac, mostly in English |
+   | Large v3 Turbo, compressed | 574 MB | most people, in any language |
+   | Large v3 Turbo | 1.6 GB | the same model, not compressed |
+
+2. **Allow the microphone.**
+3. **Allow the paste,** or choose "Copy only" and press Command V yourself.
+4. **Allow the fn key,** or choose "Do without" and use Control Option D.
+
+Then click in any text field, hold fn, say a sentence, and let go.
+
+For the shortest way, take "Copy only" and "Do without": the microphone is then the only thing to allow. You can turn the rest on later in Settings.
+
+## What macOS asks, and why
+
+| Permission | Why | Without it |
+| --- | --- | --- |
+| Microphone | To hear you. It is open only while you dictate | Nothing works |
+| The one to control other apps, see below | To press Command V for you in the app you write in | The text is copied, and you paste it |
+| Input Monitoring | To see when the fn key goes down and up | Use Control Option D, or another key to hold |
+
+The app asks for each one after a click, never by itself. The only exception is the microphone, if your first dictation comes before that click.
+
+### The permission to paste has three names
+
+| Your macOS | Its name in System Settings, Privacy & Security |
+| --- | --- |
+| 13 to 26 | Accessibility |
+| 27.0 to 27.2 | Device Control and Data Access |
+| 27.3 and later | System & App Protection Override |
+
+Since macOS 27.3, macOS no longer shows a question for it. You add the app yourself:
+
+1. In GHZ Voice, click "Open System Settings". The right page opens.
+2. Click +, and choose GHZ Voice, under "Recently Requested" or with "Choose App…".
+3. Choose "Override System Protections", and confirm.
+
+macOS warns you several times, because this permission allows much more than a paste: an app that has it can act in all the others. GHZ Voice uses it to press Command V, and Return if you turn "press enter" on: [src-tauri/src/paste.rs](src-tauri/src/paste.rs). [Apple explains the permission here](https://support.apple.com/en-us/149699). With "Choose Apps" instead, macOS drops the keys that GHZ Voice presses, so the app treats it as not allowed and copies the text. A permission that you gave before 27.3 stays.
+
+### The rest
+
+For fn, the app looks at the modifier keys (fn, Shift, Control and so on) and at no other key: [src-tauri/src/hotkey/fn_key.rs](src-tauri/src/hotkey/fn_key.rs).
+
+A recent macOS can also ask if GHZ Voice may paste from other apps, the first time it writes a text. It needs that to read what you had copied, and to put it back. If you say no, the app is written to paste the dictation all the same, and to leave it in the clipboard in place of what you had copied.
+
+## When something does not work
+
+The bar shows what went wrong for a few seconds. The first page of the app keeps the last message, and lists what is missing.
+
+**fn does nothing, or opens the emojis or the dictation of macOS.**
+In System Settings, Keyboard, choose "Do Nothing" for the fn key (or the globe key). Then look at the first page of the app: if "Allow Input Monitoring" is there, do that step, and click "Restart" if it stays. Control Option D works without any of this.
+
+**The text is copied, but not pasted.**
+The permission to paste is missing: see [its three names](#the-permission-to-paste-has-three-names). On macOS 27.3 and later, "Choose Apps" is not enough. If the permission is there and an app did not take the text, press Control Command V in it to write the text again.
+
+**A permission is on in System Settings, and the app still asks for it.**
+macOS links a permission to the signature of the app, so a version that you built again is another app for it. In System Settings, remove GHZ Voice from the list with −, add it again with +, and restart GHZ Voice. To start from zero, quit the app, type this in Terminal, and do the steps again:
 
 ```sh
-git clone https://github.com/i-ghz/ghz-voice-app.git
-cd ghz-voice-app
-npm install
-npm run build
-open src-tauri/target/release/bundle/macos
+tccutil reset All com.ghz.voice
 ```
 
-Drag the `GHZ Voice.app` that you built to your Applications folder.
+**"No words were heard."**
+In Settings, choose your microphone by its name, instead of "Choose the best one". Check that it is not muted, and that its level moves in System Settings, Sound, Input. Hold the key until the end of your sentence: a touch shorter than 0.28 second is thrown away.
 
-Then open it. Its first page lists what is left to do: download a Whisper model, and allow three things in macOS.
+**The download of the model stops, or the first dictation is slow.**
+Click "Try again": a download starts again from zero. You can also put a `ggml-….bin` file from [the page of whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) in the `models` folder ("Open the data folder", in Settings), and choose it in Settings. The first time a model runs, macOS prepares it for 10 to 20 seconds. The next times are quick.
 
-| Model | Download | For |
-| --- | --- | --- |
-| Base | 148 MB | an older Mac, mostly in English |
-| Large v3 Turbo, compressed | 574 MB | most people, in any language |
-| Large v3 Turbo | 1.6 GB | the same model, not compressed |
-
-The models come from [the page of whisper.cpp on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp), at one fixed version. The app checks the size and the SHA-256 of the file, and deletes it if they differ. You can also put your own `ggml-….bin` file in the `models` folder.
-
-On an M4 Max that was busy with other work, a sentence of six seconds became text in 1 to 2 seconds with the compressed Turbo model. The very first one took 16 seconds, while macOS prepared the model.
+For anything else, `debug.log` in the data folder says what happened. It never contains what you said.
 
 ## What it does
 
@@ -68,27 +124,9 @@ On an M4 Max that was busy with other work, a sentence of six seconds became tex
 - It can open at login, without its window. It is off until you choose it.
 - If you prefer a service for the speech, use your own key with Groq, OpenAI, or any address that answers like the one of OpenAI.
 
-## What macOS asks, and why
-
-| Permission | Why | Without it |
-| --- | --- | --- |
-| Microphone | To hear you. It is open only while you dictate | Nothing works |
-| Accessibility | To press Command V for you in the app you write in | The text is copied, and you paste it |
-| Input Monitoring | To see when the fn key goes down and up | Use Control Option D, or another key to hold |
-
-The app asks for each one after a click, never by itself. The only exception is the microphone, if your first dictation comes before that click.
-
-A recent macOS can also ask if GHZ Voice may paste from other apps, the first time it writes a text. It needs that to read what you had copied, and to put it back. If you say no, the app is written to paste the dictation all the same, and to leave it in the clipboard in place of what you had copied.
-
-For fn, it looks at the modifier keys (fn, Shift, Control and so on) and at no other key: [src-tauri/src/hotkey/fn_key.rs](src-tauri/src/hotkey/fn_key.rs).
-
-macOS links these permissions to the signature of the app. When you build the app again, its signature changes. If a permission is on in System Settings and does not work, remove GHZ Voice from the list and add it again, or type `tccutil reset All com.ghz.voice`.
-
-If fn also opens the emojis, choose "Do Nothing" for that key in System Settings, Keyboard.
-
 ## What leaves your Mac
 
-With Whisper and the simple rules, which is how the app starts, nothing you say leaves it. The download of the model is the only request: Hugging Face sees the address of your connection and the file you ask for.
+With Whisper and the simple rules, which is how the app starts, nothing you say leaves it. The download of the model is the only request: Hugging Face sees the address of your connection and the file you ask for. The app takes one fixed version of [the files of whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), checks the size and the SHA-256, and deletes a file that differs.
 
 If you choose a service for the speech, the sound of each dictation goes to its address with your key. If you choose one for the clean-up, the text goes there, with the words of your dictionary and a hint such as "this is an email". The service can keep them, and charge you: read its terms.
 
@@ -104,7 +142,7 @@ In `~/Library/Application Support/ghz-voice`:
 
 | File | What |
 | --- | --- |
-| `settings.json` | the settings, the dictionary and the phrases |
+| `settings.json` | the settings, the dictionary and the phrases. If a part cannot be read, the app says so, keeps the rest, and puts the old file aside as `settings.unreadable-…` |
 | `history.json` | the last 200 dictations, as plain text that only your user can read: the text, what was heard before the clean-up, the time and the name of the app |
 | `models/` | the Whisper models |
 | `debug.log` | problems. Never what you said, a key, or the app you write in |
@@ -121,6 +159,7 @@ To remove everything, quit the app, then delete:
 
 ## Limits
 
+- On an M4 Max that was busy with other work, a sentence of six seconds became text in 1 to 2 seconds with the compressed Turbo model.
 - Only for Macs. The window is in English. You can talk in the languages that Whisper knows.
 - Holding fn for something else, such as fn and an arrow, also opens the microphone. A touch shorter than 0.28 second is thrown away. After that, what was heard is written if there were words in it, and nothing happens if there were none.
 - A dictation stops after five minutes, and says so. When no key is held, it also stops after 30 seconds of silence.
@@ -141,12 +180,38 @@ Version 0.2.0 was put together from a private app, and it was not used day to da
 
 - the microphone, the fn key and the paste in other apps
 - the questions of macOS, the one about your clipboard included, and what happens after you refuse and change your mind
+- the steps of macOS 27.3 for the permission to paste, from start to end, and the "Restart" button. The names of its pages were read on a Mac with 27.3. That "Choose Apps" loses the keys comes from what the makers of other apps saw
 - a microphone that is unplugged while you talk, a full disk, and a password field
 - a download from start to end inside the app
 - a real call to Groq, OpenAI or Ollama
 - an Intel Mac, a Mac with 8 GB of memory, or a macOS before 27. The app says that it accepts macOS 13 and later, and nobody checked it
 
-## Build on it
+## Contribute, or build on it
+
+Nobody reads issues or pull requests here, so the way to contribute is your own copy: [fork it](https://github.com/i-ghz/ghz-voice-app/fork), change it, and publish it if you want. The MIT licence allows it, also for a paid product.
+
+### Build it yourself
+
+It takes a few minutes. You need:
+
+- the command line tools of Apple: `xcode-select --install`
+- [Rust](https://rustup.rs) 1.94 or later
+- [Node](https://nodejs.org) 24
+- CMake, for whisper.cpp: `brew install cmake`
+
+```sh
+git clone https://github.com/i-ghz/ghz-voice-app.git
+cd ghz-voice-app
+npm install
+npm run build
+open src-tauri/target/release/bundle/macos
+```
+
+Drag the `GHZ Voice.app` that you built to your Applications folder.
+
+### Change it
+
+`npm run preview` shows the windows in a browser, with invented data, and `npm run check` says if a change is good. Neither needs a permission or a microphone.
 
 Read [AGENTS.md](AGENTS.md), with or without a coding agent: it has a map of the code, the rules that must stay true, and recipes such as adding a speech engine. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run and check your copy, and [SECURITY.md](SECURITY.md) what is yours to look after.
 

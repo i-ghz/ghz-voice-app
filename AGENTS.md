@@ -37,6 +37,8 @@ the memory      history.rs       the last 200
 | Hold, tap and double tap | `hotkey/hands_free.rs` |
 | "Write the last dictation again", the space between two dictations | `last.rs` |
 | The menu | `tray.rs` |
+| What a permission is called, and if it is there | `permissions.rs` |
+| The steps before a first dictation, and what they say | `src/pages/dictations.js`, from `get_setup` in `commands.rs` |
 | What a window can ask | `commands.rs`, `lib.rs`, `src/lib/backend.js`, `tests/mock.js` |
 
 Paths without a folder are in `src-tauri/src/`.
@@ -80,7 +82,7 @@ WHISPER_MODEL=/path/to/ggml-base.bin WHISPER_WAV=/tmp/hello.wav \
 7. Nothing asks macOS for a permission without a click, or a dictation for the microphone.
 8. The fn watcher reads the modifier keys and nothing else.
 9. A dictation ends in every case, also after a bug: `End` in `dictation.rs` frees the place for the next one, and `Capture` closes its microphone when it is dropped.
-10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten.
+10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten. The person is told when it held their settings.
 11. In a window, a text goes in with `h()`, as text. No `innerHTML`.
 12. Every control is ours, and works with the keyboard and a screen reader: `src/lib/controls.js`. No bare `<select>`, no `confirm()`.
 13. One theme: black, with white blocks. A state is a word, never only a colour.
@@ -99,7 +101,7 @@ src-tauri/
     events.rs             what the windows are told
     settings.rs           the settings, their limits, and how the ones of 0.1 are read
     history.rs            the last dictations
-    login.rs              what opens the app at login
+    login.rs              what opens the app at login, and if the app is at its place
     last.rs               the last text, in memory: to write it again
     storage.rs  log.rs    the data folder and how a file is written; the log
     failure.rs            a problem, for the person and for the log
@@ -107,7 +109,8 @@ src-tauri/
     service.rs            speech and text with an OpenAI-compatible address
     paste.rs              the clipboard, Command V, and the clipboard back
     front_app.rs          the app the person writes in
-    permissions.rs        microphone, Accessibility, Input Monitoring, and if a password is being typed
+    permissions.rs        microphone, the control of other apps, Input Monitoring, what macOS does with fn,
+                          and if a password is being typed
     windows.rs  tray.rs   the two windows; the menu
     hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, held.rs a release that macOS did not tell,
                           hands_free.rs what a press means
@@ -142,6 +145,7 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - The model is loaded when the app starts and when a recording starts, and goes away after two minutes without one: `Whisper` in `local.rs`. The state of whisper.cpp is kept with it between two dictations.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
+- The permission to paste is "Accessibility" until macOS 26, "Device Control and Data Access" in 27.0 to 27.2, and "System & App Protection Override" since 27.3. One link opens all three. Since 27.3, macOS shows no question, and `AXIsProcessTrusted` says yes as soon as one app was chosen: `accessibility` asks about all the apps.
 - macOS turns the fn watcher off after a sleep. The callback turns it on again.
 - A click on the bar brings GHZ Voice in front. `By::Click` makes the text go to the app that was there before.
 - WebKit does not give the keyboard to a button that is clicked. Call `focus()` when it matters.
