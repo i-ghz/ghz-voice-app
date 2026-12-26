@@ -4,7 +4,7 @@ This repository does not change any more: nobody reads issues or pull requests h
 
 ## What you need
 
-What the [README](README.md#install-it) lists, then:
+What the [README](README.md#build-it-yourself) lists, then:
 
 ```sh
 npm install
