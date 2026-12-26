@@ -7,6 +7,13 @@
 mod fn_key;
 mod hands_free;
 mod held;
+#[cfg(target_os = "macos")]
+mod places;
+
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tauri::plugin::TauriPlugin;
@@ -76,22 +83,48 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     for shortcut in old {
         let _ = shortcuts.unregister(shortcut);
     }
-    for keys in [
+    let all = [
         &settings.toggle_key,
         &settings.hold_key,
         &settings.again_key,
-    ] {
-        if keys.is_empty() || keys == FN {
-            continue;
-        }
-        let shortcut = parse(keys)?;
-        shortcuts.register(shortcut).map_err(|_| {
-            format!("macOS or another app already uses {keys}. Choose another shortcut.")
-        })?;
-        IN_PLACE.lock().push(shortcut);
-    }
+    ];
+    let (in_place, problem) = put_in_place(&all, is_taken, |shortcut| {
+        shortcuts.register(shortcut).is_ok()
+    });
+    *IN_PLACE.lock() = in_place;
     watch_fn(app, settings);
-    Ok(())
+    problem.map_or(Ok(()), Err)
+}
+
+/// Asks for each shortcut, also after one that cannot be had: the others must work. Gives the ones
+/// that are in place, and the first problem.
+fn put_in_place(
+    all: &[&String],
+    is_taken: impl Fn(&Shortcut) -> bool,
+    mut register: impl FnMut(Shortcut) -> bool,
+) -> (Vec<Shortcut>, Option<String>) {
+    let (mut in_place, mut problem) = (Vec::new(), None);
+    for keys in all.iter().filter(|keys| !keys.is_empty() && **keys != FN) {
+        let Ok(shortcut) = parse(keys) else { continue }; // `check` said why
+        if register(shortcut) {
+            in_place.push(shortcut);
+            if !is_taken(&shortcut) {
+                continue;
+            }
+        }
+        problem.get_or_insert_with(|| {
+            format!("macOS or another app already uses {keys}. Choose another shortcut.")
+        });
+    }
+    (in_place, problem)
+}
+
+/// macOS gives a shortcut that it keeps for itself, and then never tells that it was pressed.
+fn is_taken(_shortcut: &Shortcut) -> bool {
+    #[cfg(target_os = "macos")]
+    return places::is_taken_by_macos(_shortcut);
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Starts or stops to look at the fn key. Called again after the permission is given.
@@ -158,6 +191,46 @@ pub fn take_escape(app: &AppHandle, take: bool) {
     }
 }
 
+/// The number of the press that holds the shortcut now. Its release changes it.
+#[cfg(target_os = "macos")]
+static PRESS: AtomicU64 = AtomicU64::new(0);
+
+/// macOS can forget to say that a shortcut went up: the Mac slept, or its screen was locked. This
+/// looks at the key until then, and the microphone does not stay open.
+#[cfg(target_os = "macos")]
+fn look_for_release(app: &AppHandle, shortcut: &Shortcut) {
+    let mine = PRESS.fetch_add(1, Ordering::AcqRel) + 1;
+    let Some(place) = places::place_of(shortcut.key) else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let is_over = || PRESS.load(Ordering::Acquire) != mine || !dictation::is_listening(&app);
+        if is_released(is_over, || places::is_down(place), CHECK_HELD) {
+            dictation::release(&app);
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+const CHECK_HELD: Duration = Duration::from_millis(200);
+
+/// Waits until the key goes up. False when the press was over before: macOS told it.
+#[cfg(target_os = "macos")]
+fn is_released(is_over: impl Fn() -> bool, is_down: impl Fn() -> bool, every: Duration) -> bool {
+    let held = held::Held::default();
+    held.event(true);
+    loop {
+        if is_over() {
+            return false;
+        }
+        if held.missed_release(is_down()) {
+            return true;
+        }
+        std::thread::sleep(every);
+    }
+}
+
 /// The plugin that receives the shortcuts, other than fn.
 pub fn plugin() -> TauriPlugin<Wry> {
     tauri_plugin_global_shortcut::Builder::new()
@@ -182,8 +255,16 @@ pub fn plugin() -> TauriPlugin<Wry> {
             let is = |keys: &str| parse(keys).is_ok_and(|mine| mine == *shortcut);
             match event.state() {
                 ShortcutState::Pressed if is(&toggle) => dictation::toggle(app, By::Key),
-                ShortcutState::Pressed if is(&hold) => dictation::start(app, By::Holding),
-                ShortcutState::Released if is(&hold) => dictation::release(app),
+                ShortcutState::Pressed if is(&hold) => {
+                    dictation::start(app, By::Holding);
+                    #[cfg(target_os = "macos")]
+                    look_for_release(app, shortcut);
+                }
+                ShortcutState::Released if is(&hold) => {
+                    #[cfg(target_os = "macos")]
+                    PRESS.fetch_add(1, Ordering::AcqRel);
+                    dictation::release(app);
+                }
                 // Not before: while the keys are down, X11 keeps every key for this app.
                 ShortcutState::Released if is(&again) => dictation::again(app),
                 _ => {}
@@ -219,6 +300,40 @@ mod tests {
         assert_eq!(with("f5", "alt+space"), Ok(()));
         assert_eq!(with("cmd+shift+period", ""), Ok(()));
         assert_eq!(with("", "fn"), Ok(()));
+    }
+
+    #[test]
+    fn a_shortcut_that_cannot_be_had_leaves_the_others_in_place() {
+        let all = ["ctrl+alt+d", "fn", "cmd+space", "f5", ""].map(str::to_owned);
+        let all: Vec<&String> = all.iter().collect();
+        let taken: Shortcut = "cmd+space".parse().unwrap();
+        // Refused.
+        let (in_place, problem) = put_in_place(&all, |_| false, |shortcut| shortcut != taken);
+        assert_eq!(in_place.len(), 2);
+        assert!(problem.unwrap().contains("cmd+space"));
+        // Given, but macOS answers it itself.
+        let (in_place, problem) = put_in_place(&all, |shortcut| *shortcut == taken, |_| true);
+        assert_eq!(in_place.len(), 3, "to give back later");
+        assert!(problem.unwrap().contains("cmd+space"));
+        assert_eq!(put_in_place(&all, |_| false, |_| true).1, None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_shortcut_whose_release_is_lost_lets_go() {
+        use std::cell::Cell;
+        let released = |states: &[bool], over_after: usize| {
+            let round = Cell::new(0);
+            let is_over = || round.get() >= over_after;
+            let is_down = || {
+                let now = round.replace(round.get() + 1);
+                states.get(now).copied().unwrap_or(false)
+            };
+            is_released(is_over, is_down, Duration::ZERO)
+        };
+        assert!(released(&[true, true, false], 99));
+        assert!(!released(&[true, true, true], 3), "macOS told the release");
+        assert!(!released(&[], 50), "a key that macOS never shows");
     }
 
     #[test]
