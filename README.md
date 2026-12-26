@@ -146,6 +146,7 @@ In `~/Library/Application Support/ghz-voice`:
 | `history.json` | the last 200 dictations, as plain text that only your user can read: the text, what was heard before the clean-up, the time and the name of the app |
 | `models/` | the Whisper models |
 | `debug.log` | problems. Never what you said, a key, or the app you write in |
+| `0.1-cleared` | an empty file: what version 0.1 left was taken away |
 
 Your keys are in the macOS keychain, one for each address, and never go to another address. The sound of a dictation stays in memory while you talk, and is never written on the disk.
 
@@ -171,7 +172,7 @@ To remove everything, quit the app, then delete:
 - The clipboard comes back two seconds after the paste. An app that reads it later than that would paste what you had copied before. If you press Command V yourself in these two seconds, you get the dictation.
 - The text waits until you let go of Shift, Control and Option: with them, Command V is another shortcut. After 30 seconds it is copied instead.
 - In a terminal, a dictation is written on one line, because a new line can run a command. Your own phrases keep their lines. The app knows the usual terminals, and not the one inside a code editor: there, a text model can still write a new line.
-- The first private versions (0.1) had the same identifier, `com.ghz.voice`, and the same data folder. If you have one, quit it before you open this one, and delete it: only one of them runs at a time, and both write in the same files.
+- The first private versions (0.1) had the same identifier, `com.ghz.voice`, and the same data folder. If you have one, quit it before you open this one, and delete it: only one of them runs at a time, and both write in the same files. At its first start, this one keeps the settings, the dictionary and the history of 0.1, and takes away its log, its keys and its account.
 - Only the app of the release is notarised by Apple. One that you build opens on your Mac. On another Mac, macOS blocks it until its owner allows it in System Settings, Privacy & Security.
 
 A version for Linux is written, and nobody has compiled or tried it: [LINUX.md](LINUX.md).
@@ -187,6 +188,7 @@ Version 0.2.0 was put together from a private app, and it was not used day to da
 - a dictation when the Mac gets locked, and a shortcut that macOS keeps for itself
 - a microphone that is unplugged while you talk, and a password field
 - a download from start to end inside the app
+- the first start on a Mac that had version 0.1: the files are tested, the keychain is not
 - a real call to Groq, OpenAI or Ollama
 - an Intel Mac, a Mac with 8 GB of memory, or a macOS before 27. The app says that it accepts macOS 13 and later, and nobody checked it
 

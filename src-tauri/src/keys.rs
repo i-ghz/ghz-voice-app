@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use parking_lot::Mutex;
 use security_framework::item::{ItemClass, ItemSearchOptions};
+use security_framework::os::macos::keychain::SecKeychain;
+use security_framework::passwords::delete_generic_password;
 
 const KEYCHAIN_ITEM: &str = "GHZ Voice API key";
 
@@ -64,6 +66,19 @@ impl Keys for Keychain {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+/// The account of GHZ Voice 0.1, which had a server. Nothing reads these two any more.
+///
+/// macOS shows no window meanwhile. When it would need one, for example because the keychain is
+/// locked, they stay there.
+pub fn forget_0_1() {
+    let Ok(_no_window) = SecKeychain::disable_user_interaction() else {
+        return;
+    };
+    for account in ["refresh_token", "offline_license"] {
+        let _ = delete_generic_password("com.ghz.voice", account);
     }
 }
 

@@ -100,6 +100,7 @@ src-tauri/
     commands.rs           what the windows can ask
     events.rs             what the windows are told
     settings.rs           the settings, their limits, and how the ones of 0.1 are read
+    leftovers.rs          what 0.1 left on the Mac, taken away once
     history.rs            the last dictations
     login.rs              what opens the app at login, and if the app is at its place
     last.rs               the last text, in memory: to write it again

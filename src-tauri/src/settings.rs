@@ -151,10 +151,10 @@ impl Settings {
     /// Reads a file of any version, and says if all of it was understood.
     fn from_json(text: &str) -> serde_json::Result<(Self, bool)> {
         let fields: Map<String, Value> = serde_json::from_str(text)?;
-        let (settings, whole) = if fields.contains_key("version") {
-            from_fields(fields)
-        } else {
+        let (settings, whole) = if is_0_1(&fields) {
             (from_0_1(&Value::Object(fields)), true)
+        } else {
+            from_fields(fields)
         };
         Ok((settings.checked(), whole))
     }
@@ -221,6 +221,17 @@ impl Settings {
     pub fn save(&self, store: &Store) -> anyhow::Result<()> {
         write_atomic(&store.settings(), &serde_json::to_vec_pretty(self)?)
     }
+
+    /// Writes these settings in place of a file of 0.1, which can hold keys. Another file stays.
+    pub fn replace_0_1(&self, store: &Store) -> anyhow::Result<()> {
+        let bytes = std::fs::read(store.settings()).unwrap_or_default();
+        let is_old = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+            .is_ok_and(|fields| is_0_1(&fields));
+        if is_old {
+            self.save(store)?;
+        }
+        Ok(())
+    }
 }
 
 const SOME_LOST: &str = "A part of your settings could not be read, and is as on the first day. The rest is here. The old file is in the data folder: its name starts with “settings.unreadable”.";
@@ -251,6 +262,10 @@ fn from_fields(fields: Map<String, Value>) -> (Settings, bool) {
         Ok(settings) => (settings, whole),
         Err(_) => (Settings::default(), false),
     }
+}
+
+fn is_0_1(fields: &Map<String, Value>) -> bool {
+    !fields.contains_key("version")
 }
 
 fn cut(text: &str, max: usize) -> String {

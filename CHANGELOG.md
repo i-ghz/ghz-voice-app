@@ -43,6 +43,10 @@ The window:
 - The settings show the version.
 - A long history is drawn and searched faster.
 
+If you had version 0.1:
+
+- At its first start, the app takes away, once, what 0.1 left: its log, which could hold dictated words, the keys in its settings, and the account of its server in the keychain. If macOS would have to ask you something for the keychain, that part stays there, and no window opens.
+
 ## 0.2.0 (2026-12-25)
 
 The first public version. GHZ Voice was a paid app with a server; this one has neither.

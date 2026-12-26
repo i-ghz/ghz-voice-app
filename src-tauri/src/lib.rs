@@ -21,6 +21,7 @@ mod hotkey;
 #[cfg_attr(target_os = "linux", path = "keys_linux.rs")]
 mod keys;
 mod last;
+mod leftovers;
 mod log;
 mod login;
 #[cfg_attr(target_os = "linux", path = "paste_linux.rs")]
@@ -94,6 +95,13 @@ pub fn run() {
             state.front_apps.watch();
             models::delete_parts(&state.store.models());
             let settings = state.settings.lock().clone();
+            // Here, not earlier: another GHZ Voice that runs has made this one quit.
+            leftovers::clear_once(&state.store, &settings, || {
+                #[cfg(target_os = "macos")]
+                if storage::test_folder().is_none() {
+                    std::thread::spawn(keys::forget_0_1);
+                }
+            });
             if settings.engine == settings::Engine::Local {
                 let model = state.store.models().join(&settings.model);
                 state.whisper.warm_up(model);
