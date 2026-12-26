@@ -1,99 +1,81 @@
-//! The sound of one recording, in a temporary file without a name: nothing else can open it, and
-//! macOS deletes it when the recording is over, even if the app stops. Only the last seconds stay
-//! in memory.
+//! The sound of one recording, in memory only, at the rate of the speech models: five minutes take
+//! 19 MB. Nothing is written on the disk, so a full disk does not stop a dictation.
 
-use anyhow::{ensure, Result};
-use std::collections::VecDeque;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use anyhow::Result;
+
+use super::convert::{Converter, RATE};
+
+/// A little more than the longest recording.
+const MOST: usize = RATE as usize * 310;
 
 pub struct Archive {
-    file: File,
-    recent: VecDeque<f32>,
-    rate: u32,
-    samples: u64,
+    converter: Converter,
+    samples: Vec<f32>,
 }
 
 impl Archive {
-    pub fn new(rate: u32) -> Result<Self> {
-        ensure!(
-            (8_000..=192_000).contains(&rate),
-            "microphone with a rate of {rate} Hz"
-        );
+    /// `before`: what another microphone heard until now. `rate`: the one of this microphone.
+    pub fn new(before: Vec<f32>, rate: u32) -> Result<Self> {
         Ok(Self {
-            file: tempfile::tempfile()?,
-            recent: VecDeque::with_capacity(rate as usize * 4),
-            rate,
-            samples: 0,
+            converter: Converter::new(rate)?,
+            samples: before,
         })
     }
 
-    pub fn append(&mut self, samples: &[f32]) -> Result<()> {
-        ensure!(
-            self.samples + samples.len() as u64 <= self.rate as u64 * 310,
-            "recording over its limit"
-        );
-        // Write in small blocks even if the callback backlog briefly grew.
-        let mut bytes = [0_u8; 4096];
-        for chunk in samples.chunks(1024) {
-            for (i, &value) in chunk.iter().enumerate() {
-                let value = if value.is_finite() {
-                    value.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-                bytes[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
-                if self.recent.len() == self.rate as usize * 4 {
-                    self.recent.pop_front();
-                }
-                self.recent.push_back(value);
-            }
-            self.file.write_all(&bytes[..chunk.len() * 4])?;
+    /// At the rate of the microphone.
+    pub fn append(&mut self, heard: &mut [f32]) -> Result<()> {
+        for sample in heard.iter_mut() {
+            *sample = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         }
-        self.samples += samples.len() as u64;
+        self.converter.push(heard, &mut self.samples)?;
+        self.samples.truncate(MOST);
         Ok(())
     }
 
-    /// The last four seconds.
-    pub fn recent(&self) -> Vec<f32> {
-        self.recent.iter().copied().collect()
+    /// Once the recording is over: the last samples are not a whole block.
+    pub fn finish(&mut self) -> Result<()> {
+        self.converter.finish(&mut self.samples)
     }
 
-    /// Everything, once the recording is over.
-    pub fn load(&mut self) -> Result<Vec<f32>> {
-        self.file.seek(SeekFrom::Start(0))?;
-        let mut output = Vec::with_capacity(self.samples as usize);
-        let mut bytes = [0_u8; 4096];
-        let mut remaining = self.samples as usize * 4;
-        while remaining > 0 {
-            let size = remaining.min(bytes.len());
-            self.file.read_exact(&mut bytes[..size])?;
-            output.extend(
-                bytes[..size]
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().unwrap())),
-            );
-            remaining -= size;
-        }
-        Ok(output)
+    /// Everything, at `RATE`.
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
+    /// The end, `ms` long.
+    pub fn last(&self, ms: usize) -> &[f32] {
+        let from = self.samples.len().saturating_sub(RATE as usize / 1000 * ms);
+        &self.samples[from..]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn memory_is_bounded_and_the_file_keeps_everything() {
-        let mut archive = Archive::new(8_000).unwrap();
-        let chunk = vec![0.2; 800];
-        for _ in 0..100 {
-            archive.append(&chunk).unwrap();
-        }
-        assert_eq!(archive.recent.len(), 32_000);
-        archive.append(&[0.7]).unwrap();
-        let all = archive.load().unwrap();
-        assert_eq!(all.len(), 80_001);
-        assert_eq!(all[0], 0.2);
-        assert_eq!(all[80_000], 0.7);
+    fn a_second_microphone_goes_on_where_the_first_stopped() {
+        let mut first = Archive::new(Vec::new(), RATE).unwrap();
+        first.append(&mut [0.2; 1600]).unwrap();
+        let mut second = Archive::new(first.samples().to_vec(), 48_000).unwrap();
+        second.append(&mut vec![0.7; 48_000]).unwrap();
+        second.finish().unwrap();
+        let length = second.samples().len();
+        assert!((17_500..18_000).contains(&length), "{length}");
+        assert_eq!(second.samples()[1599], 0.2);
+        assert_eq!(second.last(100).len(), 1600);
+    }
+
+    #[test]
+    fn a_sample_is_always_a_number_and_the_memory_is_bounded() {
+        let mut archive = Archive::new(Vec::new(), RATE).unwrap();
+        archive.append(&mut [f32::NAN, 9.0]).unwrap();
+        assert_eq!(archive.samples(), [0.0, 1.0]);
+        archive.append(&mut vec![0.1; MOST]).unwrap();
+        assert_eq!(archive.samples().len(), MOST);
     }
 }

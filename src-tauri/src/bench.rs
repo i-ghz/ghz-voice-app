@@ -123,7 +123,7 @@ fn measure(whisper: &Whisper, options: &Options, file: &Path) -> Result<Round, S
 
     let (samples, rate) = timed(&mut times, || read(file))?;
     let seconds = samples.len() as f64 / f64::from(rate);
-    let samples = timed(&mut times, || convert::resample(samples, rate))
+    let samples = timed(&mut times, || convert::resample(&samples, rate))
         .map_err(|error| error.to_string())?;
     let (samples, voiced_ms) = timed(&mut times, || {
         let activity = analysis::analyze_voice_activity(&samples, convert::RATE);

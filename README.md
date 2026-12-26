@@ -109,7 +109,7 @@ In `~/Library/Application Support/ghz-voice`:
 | `models/` | the Whisper models |
 | `debug.log` | problems. Never what you said, a key, or the app you write in |
 
-Your keys are in the macOS keychain, one for each address, and never go to another address. The sound of a dictation is in a temporary file without a name while you talk. It goes away at the end, also if the app stops in the middle.
+Your keys are in the macOS keychain, one for each address, and never go to another address. The sound of a dictation stays in memory while you talk, and is never written on the disk.
 
 To remove everything, quit the app, then delete:
 
@@ -141,7 +141,7 @@ Version 0.2.0 was put together from a private app, and it was not used day to da
 
 - the microphone, the fn key and the paste in other apps
 - the questions of macOS, the one about your clipboard included, and what happens after you refuse and change your mind
-- a microphone that is unplugged while you talk, a full disk, and a password field
+- a microphone that is unplugged while you talk, and a password field
 - a download from start to end inside the app
 - a real call to Groq, OpenAI or Ollama
 - an Intel Mac, a Mac with 8 GB of memory, or a macOS before 27. The app says that it accepts macOS 13 and later, and nobody checked it

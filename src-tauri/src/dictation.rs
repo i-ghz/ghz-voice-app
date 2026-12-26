@@ -164,16 +164,17 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
         By::Holding | By::Key => state.front_apps.now(),
     };
     let mut is_secret = permissions::password_field();
+    let settings = state.settings.lock().clone();
+    // The microphone before the bar, which waits for the main thread: the person already talks.
+    let started = Instant::now();
+    let opened = open(&state, &settings);
+    let open_ms = started.elapsed().as_millis();
     windows::show_pill(app);
     paste::find_v(app);
-
-    let settings = state.settings.lock().clone();
-    ready(&state, &settings)?;
-    permissions::need_microphone()?;
-    let recorder = Recorder::open(settings.microphone.as_deref())?;
-    hotkey::take_escape(app, true); // the microphone is already open: no word is lost
+    let recorder = opened?;
+    hotkey::take_escape(app, true);
     events::phase(app, Phase::Listening);
-    let recording = recorder.listen(control, |level| events::level(app, level));
+    let recording = recorder.listen(control, |level| events::level(app, level), |_, _| {});
     control.stop.store(true, Ordering::Release); // a silence can end it too: `is_listening`
     if control.cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -186,7 +187,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     events::phase(app, Phase::Writing);
     // One text at a time, in the order they were said.
     let _turn = state.writing.lock();
-    let sound = recording.sound()?;
+    let sound = recording.sound(0)?;
     let sound_ms = ended.elapsed().as_millis();
     let heard = hear(&state, &settings, &sound);
     // Before anything else: neither a problem nor a clean-up matters any more.
@@ -236,7 +237,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     let written = write(&state, &settings, &text, enter, target.as_ref());
     // Times only, never a word: see log.rs.
     note(format!(
-        "timing: voice {} ms, sound {sound_ms} ms, words {} ms, clean-up {} ms, paste {} ms, total {} ms",
+        "timing: microphone {open_ms} ms, voice {} ms, sound {sound_ms} ms, words {} ms, clean-up {} ms, paste {} ms, total {} ms",
         sound.voiced_ms,
         heard_ms - sound_ms,
         cleaned_ms - heard_ms,
@@ -271,28 +272,31 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     written
 }
 
-/// Fails before the person talks for nothing, and warms the models up while they talk.
-fn ready(state: &AppState, settings: &Settings) -> Result<(), Failure> {
+/// Opens the microphone, and warms the models up while the person talks. Fails before they talk
+/// for nothing.
+fn open(state: &AppState, settings: &Settings) -> Result<Recorder, Failure> {
+    let path = state.store.models().join(&settings.model);
+    match settings.engine {
+        Engine::Cloud => {
+            Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
+        }
+        Engine::Local if !path.exists() => return Err(local::no_model()),
+        Engine::Local => {}
+    }
+    permissions::need_microphone()?;
+    // First of all, so that the first word is there.
+    let recorder = Recorder::open(settings.microphone.as_deref())?;
     if settings.cleanup == Cleanup::Ollama {
         let (client, model) = (state.ollama.clone(), settings.ollama_model.clone());
         // A problem comes back when there is a text to correct.
         thread::spawn(move || ollama::warm_up(&client, ollama::URL, &model));
     }
-    match settings.engine {
-        Engine::Cloud => {
-            Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
-        }
-        Engine::Local => {
-            let path = state.store.models().join(&settings.model);
-            if !path.exists() {
-                return Err(local::no_model());
-            }
-            let whisper = state.whisper.clone();
-            // A problem comes back from `hear`, which asks for the same model.
-            thread::spawn(move || whisper.load(&path).map(|_| ()));
-        }
+    if settings.engine == Engine::Local {
+        let whisper = state.whisper.clone();
+        // A problem comes back from `hear`, which asks for the same model.
+        thread::spawn(move || whisper.load(&path).map(|_| ()));
     }
-    Ok(())
+    Ok(recorder)
 }
 
 fn hear(state: &AppState, settings: &Settings, sound: &Sound) -> Result<Heard, Failure> {

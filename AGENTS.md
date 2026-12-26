@@ -75,7 +75,7 @@ WHISPER_MODEL=/path/to/ggml-base.bin WHISPER_WAV=/tmp/hello.wav \
 2. Nothing that was said is sent unless the settings name a service, and Ollama is only asked for a model that is on this Mac. `service.rs`, `cleanup/ollama.rs` and `transcription/models.rs` are the only files that use the network, and the security rules of `tauri.conf.json` keep the windows from using it.
 3. A key lives in the keychain under the address it was given for (`keys.rs`). It never goes in a file, a log, an error or a window. A request that carries a key, a sound or a text follows no redirection, and one to this Mac goes through no proxy. Only the download of a model follows them, over https.
 4. `log::note` receives what happened and a number. It never receives a dictated word, a written text, a key, an answer of a service or the name of an app. That is why `Failure` has two texts: `shown` for the person, `logged` for the file.
-5. The person's words are never lost. When the microphone goes away or the disk is full, what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard. The exception is a password field: what is dictated there is not in the history.
+5. The person's words are never lost. When the microphone goes away, another one goes on after it, and without one what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard. The exception is a password field: what is dictated there is not in the history.
 6. The clipboard comes back as it was, in every format, unless something else was copied in the meantime or macOS does not let the app read it.
 7. Nothing asks macOS for a permission without a click, or a dictation for the microphone.
 8. The fn watcher reads the modifier keys and nothing else.
@@ -111,7 +111,7 @@ src-tauri/
     windows.rs  tray.rs   the two windows; the menu
     hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, held.rs a release that macOS did not tell,
                           hands_free.rs what a press means
-    audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound on disk,
+    audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound in memory,
                           recorder.rs the whole recording, analysis.rs where the voice is, convert.rs rate and WAV
     transcription/        local.rs Whisper, models.rs the list and the downloads
     cleanup/              mod.rs the order of things, basic.rs the rules, repair.rs what the person took back,
