@@ -78,7 +78,7 @@ WHISPER_MODEL=/path/to/ggml-base.bin WHISPER_WAV=/tmp/hello.wav \
 5. The person's words are never lost. When the microphone goes away or the disk is full, what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard. The exception is a password field: what is dictated there is not in the history.
 6. The clipboard comes back as it was, in every format, unless something else was copied in the meantime or macOS does not let the app read it.
 7. Nothing asks macOS for a permission without a click, or a dictation for the microphone.
-8. The fn watcher reads the modifier keys and nothing else.
+8. The fn watcher reads the modifier keys and nothing else. It may ask macOS when a key was last pressed, never which one.
 9. A dictation ends in every case, also after a bug: `End` in `dictation.rs` frees the place for the next one, and `Capture` closes its microphone when it is dropped.
 10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten.
 11. In a window, a text goes in with `h()`, as text. No `innerHTML`.
@@ -110,7 +110,8 @@ src-tauri/
     permissions.rs        microphone, Accessibility, Input Monitoring, and if a password is being typed
     windows.rs  tray.rs   the two windows; the menu
     hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, held.rs a release that macOS did not tell,
-                          hands_free.rs what a press means
+                          hands_free.rs what a press means, guard.rs watches fn again after a sleep or a permission,
+                          places.rs the keys and the shortcuts of macOS, session.rs the lock screen
     audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound on disk,
                           recorder.rs the whole recording, analysis.rs where the voice is, convert.rs rate and WAV
     transcription/        local.rs Whisper, models.rs the list and the downloads
@@ -142,7 +143,9 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - The model is loaded when the app starts and when a recording starts, and goes away after two minutes without one: `Whisper` in `local.rs`. The state of whisper.cpp is kept with it between two dictations.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
-- macOS turns the fn watcher off after a sleep. The callback turns it on again.
+- macOS turns the fn watcher off after a sleep. The callback turns it on again, and `guard.rs` starts a new one, because macOS can also say nothing. Do not ask `CGEventTapIsEnabled` in a loop: in another app, that stopped the whole Mac after some days ([Handy 1827](https://github.com/cjpais/Handy/issues/1827)).
+- macOS accepts a shortcut that it keeps for itself, like Command Space, and never tells that it was pressed. `places.rs` reads its list.
+- An event of the modifier keys can come from a program. Only the fn key itself says where fn is: `Held::after`.
 - A click on the bar brings GHZ Voice in front. `By::Click` makes the text go to the app that was there before.
 - WebKit does not give the keyboard to a button that is clicked. Call `focus()` when it matters.
 - In `src/main.js`, `draw` waits while a list is open (`data-busy`) and between the two halves of a click.

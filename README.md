@@ -80,7 +80,7 @@ The app asks for each one after a click, never by itself. The only exception is 
 
 A recent macOS can also ask if GHZ Voice may paste from other apps, the first time it writes a text. It needs that to read what you had copied, and to put it back. If you say no, the app is written to paste the dictation all the same, and to leave it in the clipboard in place of what you had copied.
 
-For fn, it looks at the modifier keys (fn, Shift, Control and so on) and at no other key: [src-tauri/src/hotkey/fn_key.rs](src-tauri/src/hotkey/fn_key.rs).
+For fn, it looks at the modifier keys (fn, Shift, Control and so on) and at no other key: [src-tauri/src/hotkey/fn_key.rs](src-tauri/src/hotkey/fn_key.rs). While fn is down, it also asks macOS when a key was last pressed, to tell fn and an arrow from a dictation: macOS gives a time, never the key. For a shortcut that you hold, it asks if the key of that shortcut is still down.
 
 macOS links these permissions to the signature of the app. When you build the app again, its signature changes. If a permission is on in System Settings and does not work, remove GHZ Voice from the list and add it again, or type `tccutil reset All com.ghz.voice`.
 
@@ -122,14 +122,15 @@ To remove everything, quit the app, then delete:
 ## Limits
 
 - Only for Macs. The window is in English. You can talk in the languages that Whisper knows.
-- Holding fn for something else, such as fn and an arrow, also opens the microphone. A touch shorter than 0.28 second is thrown away. After that, what was heard is written if there were words in it, and nothing happens if there were none.
+- Holding fn for something else, such as fn and an arrow, also opens the microphone for a moment. When another key goes down within a second, the recording is thrown away, and so is a touch of fn shorter than 0.28 second.
+- Only the keyboards of Apple tell the Mac about their fn key. On another keyboard, choose a shortcut to hold in Settings, such as Option Space or F5.
 - A dictation stops after five minutes, and says so. When no key is held, it also stops after 30 seconds of silence.
 - The text comes at the end, not while you talk.
 - Whisper makes mistakes, and can invent a few words on a noise. The app refuses the ones it is known for on a silence.
 - When you did not choose a microphone, the app opens up to four of them for a few seconds and keeps the one that hears you best. It leaves headsets for last, because their sound gets worse when their microphone opens.
 - macOS says that a password is being typed as long as an app asks for it. Some terminals can ask all the time ("Secure Keyboard Entry"): what you dictate then is written, and not kept in the history.
-- Command V is pressed by its place on the keyboard. On a layout where V is elsewhere, such as Dvorak, turn the paste off and use the copy.
-- The clipboard comes back 0.8 second after the paste. An app that reads it later than that would paste what you had copied before.
+- The clipboard comes back two seconds after the paste. An app that reads it later than that would paste what you had copied before. If you press Command V yourself in these two seconds, you get the dictation.
+- The text waits until you let go of Shift, Control and Option: with them, Command V is another shortcut. After 30 seconds it is copied instead.
 - The first private versions (0.1) had the same identifier, `com.ghz.voice`, and the same data folder. If you have one, quit it before you open this one, and delete it: only one of them runs at a time, and both write in the same files.
 - Only the app of the release is notarised by Apple. One that you build opens on your Mac. On another Mac, macOS blocks it until its owner allows it in System Settings, Privacy & Security.
 
