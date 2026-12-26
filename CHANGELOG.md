@@ -10,6 +10,17 @@
 - A steady noise, like a fan, is no longer written as a word.
 - A text model or a service that does not answer holds the text for six to thirty seconds, not sixty. When the speech service fails, Whisper on the Mac writes the dictation if a model is there.
 - A model file that is cut short is refused. It could stop the app.
+- fn works again by itself after a sleep, or when Input Monitoring was turned off and on: no need to open the window or to start the app again.
+- The app does not ask macOS every two seconds any more if it still sees fn. In another dictation app, that question stopped the whole Mac after some days.
+- fn and an arrow, fn and delete, or fn and F5 do not write a text any more, and two of them do not start a recording.
+- A program that presses Command V while you hold fn does not cut your dictation.
+- When macOS forgets to say that you let go of a shortcut, the recording ends all the same.
+- On the lock screen, a key does not open the microphone, and a dictation ends when you lock the Mac.
+- One shortcut that cannot be had does not stop the others and fn. The app says when macOS keeps one for itself, like Command Space.
+- The text waits until you let go of Shift, Control and Option: with them, Command V was another shortcut, and nothing was written.
+- Command V reaches the apps that only look at the left Command key, like the ones made with Flutter.
+- The clipboard comes back after two seconds, for the apps that are slow to read it, and the text stays out of the history of Spotlight.
+- An app that you closed while you were talking is not started again: the text is in the clipboard.
 
 ## 0.2.0 (2026-12-25)
 
