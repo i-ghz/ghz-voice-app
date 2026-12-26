@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::audio::recorder::{Control, Recorder, Recording};
 use crate::cleanup::{self, ollama, Reach};
 use crate::events::{self, Phase};
-use crate::failure::Failure;
+use crate::failure::{Failure, KeysDown};
 use crate::front_app::{self, App};
 use crate::history::Entry;
 use crate::last::{self, Last};
@@ -245,7 +245,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
         return Err(no_words());
     }
     let cleaned_ms = ended.elapsed().as_millis();
-    let written = write(&state, &settings, &text, enter, target.as_ref());
+    let written = write(&state, &settings, &text, enter, target.as_ref(), is_secret);
     // Times only, never a word: see log.rs.
     note(format!(
         "timing: microphone {open_ms} ms, words {heard_ms} ms, clean-up {} ms, paste {} ms, total {} ms",
@@ -377,7 +377,7 @@ pub fn again(app: &AppHandle) {
     with_last(app, |app, settings, text| {
         let state = app.state::<AppState>();
         let target = state.front_apps.now();
-        write(&state, settings, text, false, target.as_ref())
+        write(&state, settings, text, false, target.as_ref(), false)
     });
 }
 
@@ -420,18 +420,20 @@ fn with_last(
 /// An app reads the clipboard a little after Command V. Return must not come before.
 const BEFORE_ENTER: Duration = Duration::from_millis(200);
 
-/// At the cursor, or in the clipboard. After an error, the text is in the clipboard. `enter`: then
-/// presses Return.
+/// At the cursor, or in the clipboard. After an error, the text is in the clipboard, or in the
+/// history: see `is_to_copy`. `enter`: then presses Return. `is_secret`: the history does not get it.
 fn write(
     state: &AppState,
     settings: &Settings,
     text: &str,
     enter: bool,
     target: Option<&App>,
+    is_secret: bool,
 ) -> Result<(), Failure> {
+    let is_kept = || settings.keep_history && !is_secret && !permissions::password_field();
     let copied = || {
         paste::copy(text).map_err(|error| {
-            let kept = if settings.keep_history && !permissions::password_field() {
+            let kept = if is_kept() {
                 " It is in the history."
             } else {
                 ""
@@ -465,10 +467,17 @@ fn write(
     let in_front = || front_app::bring_back(target);
     let is_there = || is_in_front(state, target);
     if let Err(error) = paste::paste(&state.paster, &spaced, settings, in_front, is_there) {
+        let logged = format!("paste: {error}");
+        if !is_to_copy(&error, settings, is_kept()) {
+            return Err(Failure::new(
+                "Shift, Control or Option stayed down, so the text was not pasted. It is in the history.",
+                logged,
+            ));
+        }
         copied()?;
         return Err(Failure::new(
             "The text is copied, but it could not be pasted.",
-            format!("paste: {error}"),
+            logged,
         ));
     }
     if enter {
@@ -476,6 +485,12 @@ fn write(
         press_enter(state, target)?;
     }
     Ok(())
+}
+
+/// After a paste that failed: the words are never lost. A paste that did not even begin leaves the
+/// clipboard to the person, when the text is somewhere else.
+fn is_to_copy(error: &anyhow::Error, settings: &Settings, is_kept: bool) -> bool {
+    !(error.is::<KeysDown>() && settings.restore_clipboard && is_kept)
 }
 
 fn press_enter(state: &AppState, target: Option<&App>) -> Result<(), Failure> {
@@ -492,6 +507,21 @@ fn is_in_front(state: &AppState, target: Option<&App>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_that_did_not_begin_takes_the_clipboard_only_to_save_the_words() {
+        let mine = Settings::default();
+        let keys = anyhow::Error::from(KeysDown);
+        assert!(!is_to_copy(&keys, &mine, true));
+        assert!(is_to_copy(&keys, &mine, false), "a password, or no history");
+        let other = anyhow::anyhow!("another app came in front");
+        assert!(is_to_copy(&other, &mine, true), "to paste it by hand");
+        let free = Settings {
+            restore_clipboard: false,
+            ..mine
+        };
+        assert!(is_to_copy(&keys, &free, true));
+    }
 
     #[test]
     fn a_dictation_that_ends_leaves_the_place_of_the_next_one() {

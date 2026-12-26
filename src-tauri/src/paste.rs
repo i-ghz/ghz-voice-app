@@ -23,6 +23,7 @@ use objc2_foundation::{NSArray, NSData, NSString};
 use parking_lot::{Mutex, ReentrantMutex};
 use tauri::AppHandle;
 
+use crate::failure::KeysDown;
 use crate::settings::Settings;
 
 /// Cmd+V is only a request: the other app reads the clipboard a little later. Too early, it would
@@ -195,7 +196,8 @@ pub fn copy(text: &str) -> Result<()> {
 }
 
 /// Pastes a text in the app that `in_front` puts in front, if `is_there` says that it still is when
-/// the keys are pressed. After an error, copy the text: the person can paste it.
+/// the keys are pressed. After an error, copy the text: the person can paste it. After `KeysDown`,
+/// the clipboard is as it was.
 pub fn paste(
     paster: &Arc<Paster>,
     text: &str,
@@ -239,7 +241,7 @@ fn paste_on(
 ) -> Result<Option<isize>> {
     // With the keys of a shortcut still down, Command V is another shortcut. Before the clipboard is
     // taken: this can last as long as the next dictation.
-    ensure!(are_up(&keys.is_down, keys.patience), KEYS_DOWN);
+    ensure!(are_up(&keys.is_down, keys.patience), KeysDown);
     // Before the app comes in front: a question of macOS about the clipboard would take its place.
     let lent = if settings.restore_clipboard {
         paster.lend(board, text)?
@@ -248,7 +250,12 @@ fn paste_on(
         None
     };
     ensure!(in_front(), "the app did not come back in front");
-    ensure!(are_up(&keys.is_down, keys.patience), KEYS_DOWN);
+    if !are_up(&keys.is_down, keys.patience) {
+        if let Some(ours) = lent {
+            paster.give_back(board, ours);
+        }
+        return Err(KeysDown.into());
+    }
     ensure!(is_there(), "another app came in front");
     (keys.press_v)()?;
     Ok(lent)
@@ -345,9 +352,9 @@ fn key_of_v(typed: impl Fn(u16) -> Option<char>) -> u16 {
         .unwrap_or(USUAL_V)
 }
 
-/// A person who talks again while a text is made holds the keys of the shortcut meanwhile.
+/// A person who talks again while a text is made holds the keys of the shortcut meanwhile. Shorter,
+/// the first text would not be pasted after a second dictation of a few sentences.
 const PATIENCE: Duration = Duration::from_secs(30);
-const KEYS_DOWN: &str = "Shift, Control or Option stayed down";
 
 /// Waits for the keys to go up. False when they are still down after `patience`.
 fn are_up(is_down: impl Fn() -> bool, patience: Duration) -> bool {
@@ -385,7 +392,7 @@ fn command() -> CGEventFlags {
 /// Return, alone, if `is_there` says that the app is still in front.
 pub fn press_enter(_paster: &Paster, is_there: impl Fn() -> bool) -> Result<()> {
     const RETURN: u16 = 0x24;
-    ensure!(are_up(holds_another, PATIENCE), KEYS_DOWN);
+    ensure!(are_up(holds_another, PATIENCE), KeysDown);
     ensure!(is_there(), "another app is in front");
     press(RETURN, CGEventFlags::CGEventFlagNull)
 }
@@ -535,6 +542,25 @@ mod tests {
         };
         assert_eq!(paste_with("Mail"), (true, Some("Mail")));
         assert_eq!(paste_with("Messages"), (false, None));
+    }
+
+    #[test]
+    fn keys_that_stay_down_leave_the_clipboard_as_it_was() {
+        let (board, paster) = (Private::new(), Paster::default());
+        // From the start, then only once the text is in the clipboard.
+        for rounds_up in [0, 1] {
+            board.write(&copied());
+            let rounds = std::cell::Cell::new(0);
+            let keys = Keys {
+                is_down: || rounds.replace(rounds.get() + 1) >= rounds_up,
+                patience: Duration::from_millis(30),
+                press_v: || panic!("with a key down, this is another shortcut"),
+            };
+            let settings = Settings::default();
+            let done = paste_on(&board, &paster, "Hello.", &settings, keys, || true, || true);
+            assert!(done.unwrap_err().is::<KeysDown>());
+            assert_eq!(board.read().unwrap(), copied(), "{rounds_up}");
+        }
     }
 
     #[test]
