@@ -15,11 +15,13 @@ use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
 };
 
-use super::Heard;
+use super::{models, Heard};
 use crate::audio::convert;
 use crate::failure::Failure;
 use crate::settings::Word;
 use crate::text::words::words;
+
+const THREADS: i32 = 4;
 
 const UNUSED: Duration = Duration::from_secs(120);
 
@@ -29,19 +31,32 @@ const LONGEST_HINT: usize = 300;
 /// A model, and what whisper.cpp needs to run it.
 pub struct Model {
     context: WhisperContext,
-    /// Slow to make: whisper.cpp compiles its Metal code for each one. It is taken for the time of
-    /// a dictation, and put back only if all went well. whisper.cpp clears the text and the words
-    /// before in it at each start.
+    /// Slow to make: whisper.cpp compiles its Metal code for each one. It is kept only if all went
+    /// well. The lock is held for the time of a call: a second one waits, which costs less than a
+    /// second state. whisper.cpp clears the text and the words before in it at each start.
     state: Mutex<Option<WhisperState>>,
 }
 
-#[derive(Default)]
 pub struct Whisper {
     /// The file and its model. The lock is held while a model loads: whoever asks for it during
     /// that time waits, and does not load it a second time.
     loaded: Mutex<Option<(String, Arc<Model>)>>,
     /// Goes up at each use, to know that nothing happened since.
     uses: AtomicU64,
+}
+
+impl Default for Whisper {
+    /// Made once, when the app starts.
+    fn default() -> Self {
+        // whisper.cpp would keep the model wired in memory with a thread that never ends, and stop
+        // the program with an error when the app quits while a model is loaded.
+        #[cfg(target_os = "macos")]
+        std::env::set_var("GGML_METAL_NO_RESIDENCY", "1");
+        Self {
+            loaded: Mutex::default(),
+            uses: AtomicU64::default(),
+        }
+    }
 }
 
 impl Whisper {
@@ -73,15 +88,21 @@ impl Whisper {
         if !path.exists() {
             return Err(no_model());
         }
+        let broken = |logged: String| {
+            Failure::new(
+                "This model could not be opened. Delete it in Settings, then download it again.",
+                logged,
+            )
+        };
+        // Before whisper.cpp reads it: it stops the whole app on a file that is cut too short.
+        if !models::is_whole(path) {
+            return Err(broken("whisper: the file of the model is cut".to_owned()));
+        }
         whisper_rs::install_logging_hooks(); // whisper.cpp writes a lot in the terminal
         let mut parameters = WhisperContextParameters::default();
         parameters.use_gpu(true).flash_attn(true);
-        let context = WhisperContext::new_with_params(&name, parameters).map_err(|error| {
-            Failure::new(
-                "This model could not be opened. Delete it in Settings, then download it again.",
-                format!("whisper: {error:?}"),
-            )
-        })?;
+        let context = WhisperContext::new_with_params(&name, parameters)
+            .map_err(|error| broken(format!("whisper: {error:?}")))?;
         // Without it, `run` tries again and says why.
         let state = Mutex::new(context.create_state().ok());
         let model = Arc::new(Model { context, state });
@@ -158,8 +179,7 @@ pub fn transcribe(
         })
 }
 
-/// whisper.cpp gives no text at all for less than one second of sound: a short word needs a
-/// silence after it.
+/// Under one second, a model guesses more than it reads: a short word gets a silence after it.
 fn padded(samples: &[f32]) -> Vec<f32> {
     let least = convert::RATE as usize * 11 / 10;
     let mut padded = samples.to_vec();
@@ -167,10 +187,25 @@ fn padded(samples: &[f32]) -> Vec<f32> {
     padded
 }
 
+/// The kept state is there again only if `work` did not fail.
+fn with_state<T>(model: &Model, work: impl FnOnce(&mut WhisperState) -> Result<T>) -> Result<T> {
+    let mut kept = model.state.lock();
+    let mut state = match kept.take() {
+        Some(state) => state,
+        None => model.context.create_state().map_err(failed)?,
+    };
+    let done = work(&mut state)?;
+    *kept = Some(state);
+    Ok(done)
+}
+
+fn failed(error: whisper_rs::WhisperError) -> anyhow::Error {
+    anyhow!("{error:?}")
+}
+
 fn run(model: &Model, samples: &[f32], language: Option<&str>, hint: &str) -> Result<Heard> {
-    let failed = |error| anyhow!("{error:?}");
     let mut parameters = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    parameters.set_n_threads(4);
+    parameters.set_n_threads(THREADS);
     parameters.set_translate(false);
     parameters.set_language(language);
     parameters.set_suppress_blank(true);
@@ -184,24 +219,20 @@ fn run(model: &Model, samples: &[f32], language: Option<&str>, hint: &str) -> Re
     parameters.set_print_realtime(false);
     parameters.set_print_timestamps(false);
 
-    let kept = model.state.lock().take();
-    let mut state = match kept {
-        Some(state) => state,
-        None => model.context.create_state().map_err(failed)?,
-    };
-    state.full(parameters, &padded(samples)).map_err(failed)?;
-    let mut text = String::new();
-    for segment in 0..state.full_n_segments().map_err(failed)? {
-        text.push_str(&state.full_get_segment_text_lossy(segment).map_err(failed)?);
-    }
-    let found = state.full_lang_id_from_state().ok();
-    *model.state.lock() = Some(state);
+    let (mut text, language) = with_state(model, |state| {
+        state.full(parameters, &padded(samples)).map_err(failed)?;
+        let mut text = String::new();
+        for segment in state.as_iter() {
+            text.push_str(&segment.to_str_lossy().map_err(failed)?);
+        }
+        Ok((text, state.full_lang_id_from_state()))
+    })?;
     if is_hint(&text, hint) {
         text.clear();
     }
     Ok(Heard {
         text: text.trim().to_owned(),
-        language: found.and_then(whisper_rs::get_lang_str).map(str::to_owned),
+        language: whisper_rs::get_lang_str(language).map(str::to_owned),
     })
 }
 
@@ -262,6 +293,14 @@ mod tests {
         assert!(told().contains("Download one"));
         std::fs::write(&path, "not a model").unwrap();
         assert!(told().contains("download it again"));
+        // The head of a real file, and nothing after it: whisper.cpp stops the program.
+        let head = [&0x6767_6d6c_u32.to_le_bytes()[..], &[0; 1000]].concat();
+        for file in ["ggml-base.bin", "ggml-mine.bin"] {
+            let path = dir.path().join(file);
+            std::fs::write(&path, &head).unwrap();
+            let failure = whisper.load(&path).err().unwrap();
+            assert_eq!(failure.logged, "whisper: the file of the model is cut");
+        }
     }
 
     /// With a real model and a recording, without a microphone. See "Try a real model" in
