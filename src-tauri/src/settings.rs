@@ -248,20 +248,35 @@ fn from_fields(fields: Map<String, Value>) -> (Settings, bool) {
     for (name, mut value) in fields {
         if !is_good(&name, &value) {
             whole = false;
-            let Value::Array(lines) = &mut value else {
-                continue;
-            };
-            lines.retain(|line| is_good(&name, &json!([line])));
+            match &mut value {
+                Value::Array(lines) => lines.retain(|line| is_good(&name, &json!([line]))),
+                Value::Object(parts) => {
+                    parts.retain(|part, value| is_good(&name, &json!({ part: value })));
+                }
+                _ => continue,
+            }
             if !is_good(&name, &value) {
                 continue;
             }
         }
         good.insert(name, value);
     }
-    match serde_json::from_value(Value::Object(good)) {
-        Ok(settings) => (settings, whole),
-        Err(_) => (Settings::default(), false),
+    let has_address = good
+        .get("cloud")
+        .is_some_and(|cloud| cloud.get("url").is_some());
+    let Ok(mut settings) = serde_json::from_value::<Settings>(Value::Object(good)) else {
+        return (Settings::default(), false);
+    };
+    // The address of the first day is not one that the person chose: nothing goes there.
+    if !has_address {
+        if settings.engine == Engine::Cloud {
+            (settings.engine, whole) = (Engine::default(), false);
+        }
+        if settings.cleanup == Cleanup::Cloud {
+            (settings.cleanup, whole) = (Cleanup::default(), false);
+        }
     }
+    (settings, whole)
 }
 
 fn is_0_1(fields: &Map<String, Value>) -> bool {
@@ -427,6 +442,39 @@ mod tests {
         assert_eq!((&settings, problem), (&expected, Some(SOME_LOST)));
         assert_eq!(kept(&store), [file]);
         assert_eq!(Settings::load(&store), (expected, None));
+    }
+
+    #[test]
+    fn a_service_that_the_person_did_not_choose_is_never_used() {
+        let groq = Cloud::default().url;
+        let read = |cloud: Value| {
+            let file = json!({"version": 2, "engine": "cloud", "cleanup": "cloud", "language": "fr",
+                "cloud": cloud});
+            Settings::from_json(&file.to_string()).unwrap()
+        };
+        // The address is there: it stays, and only what is wrong is as on the first day.
+        let mine = "http://127.0.0.1:8080/v1";
+        let (settings, whole) =
+            read(json!({"url": mine, "speech_model": "whisper", "text_model": null}));
+        assert!(!whole);
+        assert_eq!(settings.engine, Engine::Cloud);
+        assert_eq!(settings.cloud.url, mine);
+        assert_eq!(settings.cloud.speech_model, "whisper");
+        // Nobody knows the address any more: everything stays on this Mac.
+        for lost in [
+            json!({"url": null, "speech_model": "whisper"}),
+            json!({"speech_model": "whisper"}),
+            json!("not an object"),
+        ] {
+            let (settings, whole) = read(lost.clone());
+            assert!(!whole, "{lost}");
+            assert_eq!(settings.engine, Engine::Local, "{lost}");
+            assert_eq!(settings.cleanup, Cleanup::Basic, "{lost}");
+            assert_eq!(settings.language, "fr");
+        }
+        let (settings, whole) = read(json!({"url": groq}));
+        assert!(whole);
+        assert_eq!(settings.engine, Engine::Cloud, "the person chose this one");
     }
 
     #[test]
