@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
-use super::session;
 use crate::clock::Clock;
-use crate::dictation;
 use crate::state::AppState;
 
 extern "C" {
@@ -50,10 +48,6 @@ fn watch(app: &AppHandle) {
             Next::Leave => {}
             Next::Look => super::look_at_fn(app, false),
             Next::Renew => super::look_at_fn(app, true),
-        }
-        // Somebody locked the Mac: the microphone does not stay open behind the lock screen.
-        if dictation::is_listening(app) && !session::is_here() {
-            dictation::stop(app);
         }
     }
 }

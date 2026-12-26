@@ -32,6 +32,8 @@ pub use fn_key::FnKey;
 #[cfg(target_os = "linux")]
 pub use fn_key::{command, watch_desktop};
 pub use hands_free::Taps;
+#[cfg(target_os = "macos")]
+pub use session::is_here;
 
 /// The hold key that is not a shortcut.
 pub const FN: &str = "fn";

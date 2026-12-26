@@ -36,6 +36,8 @@ const MOST_REPLACED: usize = 5;
 pub struct Control {
     /// Stop, and write what was said.
     pub stop: AtomicBool,
+    /// With `stop`: at once, without the end of the last word. Nobody is there any more.
+    pub at_once: AtomicBool,
     /// Stop, and forget it.
     pub cancel: AtomicBool,
     /// True while a key is held: its release ends the recording, not a silence.
@@ -43,6 +45,12 @@ pub struct Control {
 }
 
 impl Control {
+    /// The person is not at this Mac any more: closes the microphone now, and writes what was said.
+    pub fn leave(&self) {
+        self.at_once.store(true, Ordering::Release);
+        self.stop.store(true, Ordering::Release);
+    }
+
     pub fn is_over(&self) -> bool {
         self.stop.load(Ordering::Acquire) || self.cancel.load(Ordering::Acquire)
     }
@@ -222,7 +230,9 @@ impl Recorder {
     fn last_word(&mut self, control: &Control) {
         let asked = Instant::now();
         let (least, most) = LAST_WORD;
-        while asked.elapsed() < most && !control.cancel.load(Ordering::Acquire) {
+        let is_cut =
+            || control.cancel.load(Ordering::Acquire) || control.at_once.load(Ordering::Acquire);
+        while asked.elapsed() < most && !is_cut() {
             thread::sleep(Duration::from_millis(10));
             if self.slept() {
                 break;
@@ -390,6 +400,29 @@ mod tests {
         assert_eq!(recording.problem, None);
         let length = recording.sound(0).unwrap().samples.len();
         assert!(length > SECOND * 19 / 10, "{length}");
+    }
+
+    #[test]
+    fn a_lock_closes_the_microphone_without_the_end_of_the_last_word() {
+        // While the person talks, then when the key is up and the last word goes on.
+        for is_asked in [false, true] {
+            let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.2, SECOND));
+            let control = Control::default();
+            control.stop.store(is_asked, Ordering::Release);
+            let started = Instant::now();
+            let recording = thread::scope(|scope| {
+                scope.spawn(|| {
+                    thread::sleep(Duration::from_millis(50));
+                    control.leave();
+                    thread::sleep(Duration::from_millis(50));
+                    hear(&[0.2; SECOND / 10]);
+                });
+                recorder(vec![capture], nothing_else()).listen(&control, |_| {}, |_, _| {})
+            });
+            assert_eq!(recording.captures[0].archive.samples().len(), SECOND);
+            assert!(recording.sound(0).is_ok(), "what was said is written");
+            assert!(started.elapsed() < Duration::from_millis(1000));
+        }
     }
 
     #[test]

@@ -179,6 +179,11 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
         control,
         |level| events::level(app, level),
         |all, is_kept| {
+            // Four times a second. Behind the lock screen, the microphone does not stay open.
+            #[cfg(target_os = "macos")]
+            if !hotkey::is_here() {
+                control.leave();
+            }
             if let Some(ahead) = &mut ahead {
                 ahead.hear(all, is_kept);
             }
