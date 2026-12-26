@@ -5,10 +5,14 @@
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod fn_key;
+#[cfg(target_os = "macos")]
+mod guard;
 mod hands_free;
 mod held;
 #[cfg(target_os = "macos")]
 mod places;
+#[cfg(target_os = "macos")]
+mod session;
 
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -93,6 +97,8 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     });
     *IN_PLACE.lock() = in_place;
     watch_fn(app, settings);
+    #[cfg(target_os = "macos")]
+    guard::start(app);
     problem.map_or(Ok(()), Err)
 }
 
@@ -129,18 +135,29 @@ fn is_taken(_shortcut: &Shortcut) -> bool {
 
 /// Starts or stops to look at the fn key. Called again after the permission is given.
 pub fn watch_fn(app: &AppHandle, settings: &Settings) {
+    watch_or_not(app, settings.hold_key == FN, false);
+}
+
+/// The same, with the settings of now. `anew`: also when a watcher is there.
+#[cfg(target_os = "macos")]
+fn look_at_fn(app: &AppHandle, anew: bool) {
+    let is_wanted = app.state::<AppState>().settings.lock().hold_key == FN;
+    watch_or_not(app, is_wanted, anew);
+}
+
+fn watch_or_not(app: &AppHandle, is_wanted: bool, anew: bool) {
     let state = app.state::<AppState>();
     let mut watcher = state.fn_key.lock();
     let is_allowed = permissions::input_monitoring();
     let is_dead = watcher.as_ref().is_some_and(|w| !w.is_watching());
     // The permission can go away while the app runs: the window must then ask for it again.
-    if settings.hold_key != FN || !is_allowed || is_dead {
+    if !is_wanted || !is_allowed || is_dead || anew {
         if let Some(watcher) = watcher.take() {
             watcher.stop();
         }
     }
     // Without the permission, trying would make macOS ask for it: only a click does that.
-    if settings.hold_key == FN && is_allowed && watcher.is_none() {
+    if is_wanted && is_allowed && watcher.is_none() {
         *watcher = FnKey::watch(app.clone());
     }
 }
@@ -189,6 +206,15 @@ pub fn take_escape(app: &AppHandle, take: bool) {
             crate::log::note("macOS refused Escape: it may not cancel this dictation");
         }
     }
+}
+
+/// Starts to listen, if the person is at this Mac.
+fn start(app: &AppHandle, by: By) {
+    #[cfg(target_os = "macos")]
+    if !session::is_here() {
+        return;
+    }
+    dictation::start(app, by);
 }
 
 /// The number of the press that holds the shortcut now. Its release changes it.
@@ -254,9 +280,12 @@ pub fn plugin() -> TauriPlugin<Wry> {
             };
             let is = |keys: &str| parse(keys).is_ok_and(|mine| mine == *shortcut);
             match event.state() {
-                ShortcutState::Pressed if is(&toggle) => dictation::toggle(app, By::Key),
+                ShortcutState::Pressed if is(&toggle) && dictation::is_listening(app) => {
+                    dictation::stop(app);
+                }
+                ShortcutState::Pressed if is(&toggle) => start(app, By::Key),
                 ShortcutState::Pressed if is(&hold) => {
-                    dictation::start(app, By::Holding);
+                    start(app, By::Holding);
                     #[cfg(target_os = "macos")]
                     look_for_release(app, shortcut);
                 }

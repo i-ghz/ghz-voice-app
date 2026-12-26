@@ -365,10 +365,18 @@ pub fn press_enter(_paster: &Paster) -> Result<()> {
     press(RETURN, CGEventFlags::CGEventFlagNull)
 }
 
+/// When this app pressed a key for the last time.
+static LAST_PRESS: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn last_press() -> Option<Instant> {
+    *LAST_PRESS.lock()
+}
+
 fn press(key: u16, flags: CGEventFlags) -> Result<()> {
     use core_graphics::event::CGEventTapLocation;
 
     let events = [event(key, flags, true)?, event(key, flags, false)?];
+    *LAST_PRESS.lock() = Some(Instant::now());
     for event in events {
         event.post(CGEventTapLocation::HID);
     }

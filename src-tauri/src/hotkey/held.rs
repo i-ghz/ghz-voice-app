@@ -1,4 +1,4 @@
-//! Whether the fn key is down, even when macOS forgets to say that it went up. No macOS call here,
+//! Whether the key that is held is down, even when macOS forgets to say that it went up. No macOS call here,
 //! so it is tested without a keyboard.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,19 @@ pub struct Held {
 impl Held {
     pub fn is_down(&self) -> bool {
         self.is_down.load(Ordering::Acquire)
+    }
+
+    /// Where the key is after an event of the modifier keys.
+    ///
+    /// Only the fn key speaks for itself. An event of Shift or Command, from a second keyboard or
+    /// from a program that types, can come without the mark of fn while the key is down, or with
+    /// it while the key is up. `keyboard` then asks macOS.
+    pub fn after(&self, is_fn_key: bool, has_mark: bool, keyboard: impl FnOnce() -> bool) -> bool {
+        if is_fn_key || has_mark == self.is_down() {
+            has_mark
+        } else {
+            keyboard()
+        }
     }
 
     /// An event says where the key is. True when that is new.
@@ -51,6 +64,21 @@ mod tests {
         assert!(key.event(true));
         assert!(!key.event(true)); // Shift moved while fn is down
         assert!(key.event(false));
+    }
+
+    #[test]
+    fn the_command_of_another_program_does_not_let_the_key_go() {
+        let key = Held::default();
+        key.event(true);
+        assert!(
+            key.after(false, false, || true),
+            "Command V while fn is down"
+        );
+        assert!(!key.after(false, false, || false), "its release was lost");
+        assert!(!key.after(true, false, || true), "its own release");
+        key.event(false);
+        assert!(!key.after(false, true, || false), "a mark without the key");
+        assert!(key.after(true, true, || false));
     }
 
     #[test]
