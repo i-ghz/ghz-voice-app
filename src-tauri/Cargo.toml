@@ -35,8 +35,7 @@ anyhow = "1"
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-[dev-dependencies]
+# To know if the app runs from its disk image
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]

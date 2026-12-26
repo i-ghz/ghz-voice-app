@@ -68,6 +68,8 @@ pub fn run() {
             commands::save_settings,
             commands::get_setup,
             commands::ask_permission,
+            commands::close_settings_problem,
+            commands::restart,
             commands::microphones,
             commands::list_models,
             commands::download_model,

@@ -22,6 +22,8 @@ use crate::transcription::local::Whisper;
 pub struct AppState {
     pub store: Store,
     pub settings: Mutex<Settings>,
+    /// What to tell the person about the file of the settings, until they have read it.
+    pub settings_problem: Mutex<Option<&'static str>>,
     pub history: History,
     pub keys: Box<dyn Keys>,
     pub service: service::Clients,
@@ -45,8 +47,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: Store) -> Self {
+        let (settings, settings_problem) = Settings::load(&store);
         Self {
-            settings: Mutex::new(Settings::load(&store)),
+            settings: Mutex::new(settings),
+            settings_problem: Mutex::new(settings_problem),
             history: History::new(store.clone()),
             store,
             keys: Box::new(Keychain::default()),

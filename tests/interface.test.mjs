@@ -85,8 +85,8 @@ test("a first start: the model and the permissions, then the way to talk", async
   await tell("download", { file: "ggml-large-v3-turbo-q5_0.bin", arrived: 0, done: true, problem: null });
   await steps.nth(0).getByText("Done").waitFor();
 
-  for (const at of [1, 2]) {
-    await steps.nth(at).getByRole("button", { name: "Allow" }).click();
+  for (const [at, name] of [[1, "Allow"], [2, "Open System Settings"]]) {
+    await steps.nth(at).getByRole("button", { name }).click();
     await steps.nth(at).getByText("Done").waitFor();
   }
   await steps.nth(3).getByRole("button", { name: "Allow" }).click();
@@ -101,7 +101,97 @@ test("without the paste, a first start does not ask for Accessibility", async ()
   await page.getByRole("button", { name: "Dictations", exact: true }).click();
   await page.getByRole("heading", { name: "Hold fn and talk." }).waitFor();
   await page.getByText("Let go, and the text is in the clipboard.").waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Allow Accessibility" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: /^Allow System/ }).count(), 0);
+});
+
+const setUp = async (change) => {
+  await page.evaluate((c) => Object.assign(window.mock.app.setup, c), change);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+};
+
+test("a permission that was taken back is explained, and each one has a way around", async () => {
+  await open("Dictations");
+  await setUp({ control: "some-apps", fn_key: false });
+  await page.getByRole("heading", { name: "Before your next dictation" }).waitFor();
+  await page.getByText("what it pastes is then lost").waitFor();
+  await page.getByRole("button", { name: "Copy only" }).click();
+  await until(async () => (await saved()).paste === false);
+  await page.getByRole("button", { name: "Do without fn" }).click();
+  await until(async () => (await saved()).hold_key === "");
+});
+
+test("on an older macOS, the step has the name that this macOS shows", async () => {
+  await open("Dictations", "new");
+  await page.evaluate(() => (window.mock.commands.ask_permission = () => null)); // the person says no
+  await setUp({ control_page: "Accessibility" });
+  const step = page.locator(".steps li", { hasText: "Allow Accessibility" });
+  assert.equal(await step.getByText("Override").count(), 0);
+  await step.getByRole("button", { name: "Allow" }).click();
+  await step.getByText("Already on in System Settings?").waitFor();
+});
+
+test("fn that is allowed and still not seen: the app offers to restart", async () => {
+  await open("Dictations", "new");
+  await page.evaluate(() => (window.mock.commands.ask_permission = () => null));
+  const step = page.locator(".steps li", { hasText: "Allow Input Monitoring" });
+  assert.equal(await step.getByRole("button", { name: "Restart" }).count(), 0);
+  await step.getByRole("button", { name: "Allow" }).click();
+  await step.getByRole("button", { name: "Restart" }).click();
+  await until(async () => (await calls("restart")).length === 1);
+});
+
+test("the steps can be done with the keyboard: a step that is done gives it to the next one", async () => {
+  await open("Dictations", "new");
+  await setUp({ speech: true });
+  const allow = page.locator(".steps li", { hasText: "Allow the microphone" }).getByRole("button");
+  await allow.focus();
+  await page.keyboard.press("Enter");
+  await until(() => page.evaluate(() => document.activeElement.textContent === "Open System Settings"));
+});
+
+test("an app that runs from its disk image says where to put it", async () => {
+  await open("Dictations");
+  await setUp({ misplaced: true });
+  await page.getByRole("heading", { name: "Move GHZ Voice to your Applications folder" }).waitFor();
+});
+
+test("settings that were lost are explained until the person has read it", async () => {
+  await open("Dictations");
+  await setUp({ settings_problem: "Your settings could not be read." });
+  await page.getByText("Your settings could not be read.").waitFor();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await page.getByText("Your settings could not be read.").waitFor({ state: "detached" });
+});
+
+test("when macOS also uses fn, the page says what for, and leads to the setting", async () => {
+  await open("Dictations");
+  await setUp({ fn_use: "dictation" });
+  await page.getByText("fn also starts the dictation of macOS").waitFor();
+  await page.getByRole("button", { name: "Open the keyboard settings" }).click();
+  await until(async () => (await calls("ask_permission")).some(({ page }) => page === "keyboard"));
+});
+
+test("a message can be read after the bar has closed it, until the next dictation", async () => {
+  await open("Dictations");
+  await tell("notice", "The text is copied: press Command V.");
+  const last = page.getByText(/^Last message, Today, .*: The text is copied: press Command V\.$/);
+  await last.waitFor();
+  await tell("phase", "listening");
+  await last.waitFor({ state: "detached" });
+});
+
+test("when the app does not answer, the window says so and tries again", async () => {
+  await open("Dictations");
+  await page.evaluate(() => {
+    const { get_setup } = window.mock.commands;
+    window.mock.commands.get_setup = () => {
+      window.mock.commands.get_setup = get_setup;
+      throw "Something went wrong. Please try again.";
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByRole("status").getByText("Something went wrong.").waitFor();
+  await page.getByRole("heading", { name: "Hold fn and talk." }).waitFor();
 });
 
 test("a model that is not the chosen one becomes it, when it is the only one", async () => {
@@ -118,6 +208,11 @@ test("a download that fails says why", async () => {
   await tell("download", { file: "ggml-base.bin", arrived: 0, done: false, problem: "The download stopped." });
   await page.getByRole("status").getByText("The download stopped.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Download Base" }).isEnabled(), true);
+  // The message goes away after a few seconds: the step keeps the reason.
+  await page.getByRole("button", { name: "Dictations", exact: true }).click();
+  const step = page.locator(".steps li").first();
+  await step.getByText("The download stopped. Download Whisper").waitFor();
+  await step.getByRole("button", { name: "Try again" }).waitFor();
 });
 
 test("a word is saved once both sides are written, and can be removed", async () => {
@@ -261,7 +356,7 @@ test("when something is missing, the bar leads to it", async () => {
   await bar.getByText("Listening", { exact: true }).waitFor();
   await tell("phase", "idle");
   assert.equal(await bar.getByRole("button", { name: "Fix" }).count(), 0);
-  await page.evaluate(() => Object.assign(window.mock.app.setup, { microphone: "granted", accessibility: true, fn_key: true, speech: true }));
+  await page.evaluate(() => Object.assign(window.mock.app.setup, { microphone: "granted", control: "granted", fn_key: true, speech: true }));
   await tell("notice", "Second.");
   await page.waitForTimeout(40);
   await bar.getByRole("button", { name: "Close" }).waitFor();

@@ -9,6 +9,8 @@ export const backend = {
   saveSettings: (settings) => invoke("save_settings", { settings }),
   getSetup: () => invoke("get_setup"),
   askPermission: (page) => invoke("ask_permission", { page }),
+  closeSettingsProblem: () => invoke("close_settings_problem"),
+  restart: () => invoke("restart"),
 
   microphones: () => invoke("microphones"),
   listModels: () => invoke("list_models"),
