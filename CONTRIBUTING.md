@@ -1,6 +1,6 @@
 # Work on your copy
 
-This repository does not change any more: nobody reads issues or pull requests here. [Fork it](https://github.com/i-ghz/ghz-voice-app/fork), or make a repository of your own from it, private if you want. The [MIT licence](LICENSE) allows both. What follows is how the project was made, and it goes on working in your copy.
+Nobody reads issues or pull requests here. [Fork it](https://github.com/i-ghz/ghz-voice-app/fork), or make a repository of your own from it, private if you want. The [MIT licence](LICENSE) allows both. What follows is how the project was made, and it goes on working in your copy.
 
 ## What you need
 

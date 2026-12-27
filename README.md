@@ -181,12 +181,10 @@ A version for Linux is written, and nobody has compiled or tried it: [LINUX.md](
 
 ## Not tried yet
 
-Version 0.2.0 was put together from a private app, and it was not used day to day before it was published. The [check](CONTRIBUTING.md) passes, and the real Whisper models were run on sound files. These parts were read and partly tested, but nobody ran them in the finished app:
+Version 0.2.0 was put together from a private app, and it was not used day to day before it was published. The [check](CONTRIBUTING.md) passes, and the real Whisper models were run on sound files. Since then, its author has dictated with the version of this repository on one Mac, an M4 Max with macOS 27.3: the microphone, the shortcuts, a button of the mouse and the paste work there. These parts were read and partly tested, but nobody ran them in the finished app:
 
-- the microphone, the fn key and the paste in other apps
 - the questions of macOS, the one about your clipboard included, and what happens after you refuse and change your mind
 - the steps of macOS 27.3 for the permission to paste, from start to end, and the "Restart" button. The names of its pages were read on a Mac with 27.3. That "Choose Apps" loses the keys comes from what the makers of other apps saw
-- a button of the mouse as a shortcut
 - the fn key after a sleep, after a permission that was turned off and on, and next to other keys, such as fn and an arrow
 - a dictation when the Mac gets locked, and a shortcut that macOS keeps for itself
 - a microphone that is unplugged while you talk, and a password field
