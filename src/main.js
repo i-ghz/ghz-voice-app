@@ -132,6 +132,8 @@ on("notice", async (text) => {
   await refresh();
   if (!isReady(state.setup, state.settings) && !document.hasFocus()) go("dictations");
 });
+// The settings can be waiting for it: see `shortcut` in controls.js.
+on("mouse-button", (detail) => dispatchEvent(new CustomEvent("mouse-button", { detail })));
 on("download", async ({ file, arrived, done, problem }) => {
   if (!done && !problem) {
     const now = Date.now();

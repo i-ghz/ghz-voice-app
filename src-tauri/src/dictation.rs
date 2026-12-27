@@ -166,11 +166,14 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     };
     let mut is_secret = permissions::password_field();
     let settings = state.settings.lock().clone();
-    // The microphone before the bar, which waits for the main thread: the person already talks.
+    events::phase(app, Phase::Starting);
+    // The bar answers the key at once. It waits for the main thread, and the microphone does not
+    // wait for it: the person already talks.
+    let bar = app.clone();
+    thread::spawn(move || windows::show_pill(&bar));
     let started = Instant::now();
     let opened = open(&state, &settings);
     let open_ms = started.elapsed().as_millis();
-    windows::show_pill(app);
     paste::find_v(app);
     let (recorder, mut ahead) = opened?;
     hotkey::take_escape(app, true);

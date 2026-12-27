@@ -9,7 +9,7 @@ A dictation app for the Mac. Hold a key, talk, and the text is written at the cu
 Start with `src-tauri/src/dictation.rs`. The function `run` follows one dictation from the key to the text, and calls every other part:
 
 ```
-the key         hotkey/          fn, or a shortcut
+the key         hotkey/          fn, a shortcut, or a button of the mouse
 the microphone  audio/           opens it, records, keeps the voice
 the words       transcription/   Whisper here, or service.rs with a key
 the text        cleanup/         phrases, dictionary, hesitations, a text model if chosen
@@ -34,7 +34,7 @@ the memory      history.rs       the last 200
 | The options of Whisper | `transcription/local.rs` |
 | Which microphone is used | `audio/devices.rs` to order them, `audio/recorder.rs` to keep the best |
 | When a recording stops by itself | the constants of `audio/recorder.rs` |
-| Hold, tap and double tap | `hotkey/hands_free.rs` |
+| Hold, tap and double tap, a click of the mouse | `hotkey/hands_free.rs` |
 | "Write the last dictation again", the space between two dictations | `last.rs` |
 | The menu | `tray.rs` |
 | What a permission is called, and if it is there | `permissions.rs` |
@@ -80,7 +80,7 @@ WHISPER_MODEL=/path/to/ggml-base.bin WHISPER_WAV=/tmp/hello.wav \
 5. The person's words are never lost. When the microphone goes away, another one goes on after it, and without one what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard, or only in the history when Shift, Control or Option stayed down and nothing was pasted. The exception is a password field: what is dictated there is not in the history, so it is in the clipboard.
 6. The clipboard comes back as it was, in every format, unless something else was copied in the meantime or macOS does not let the app read it.
 7. Nothing asks macOS for a permission without a click, or a dictation for the microphone.
-8. The fn watcher reads the modifier keys and nothing else. It may ask macOS when a key was last pressed, never which one.
+8. The fn watcher reads the modifier keys and nothing else. It may ask macOS when a key was last pressed, never which one. The mouse watcher runs only when a button is a shortcut, and never asks for the left button, the right one or where the mouse is.
 9. A dictation ends in every case, also after a bug: `End` in `dictation.rs` frees the place for the next one, and `Capture` closes its microphone when it is dropped.
 10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten. The person is told when it held their settings.
 11. In a window, a text goes in with `h()`, as text. No `innerHTML`.
@@ -114,8 +114,9 @@ src-tauri/
     permissions.rs        microphone, the control of other apps, Input Monitoring, what macOS does with fn,
                           and if a password is being typed
     windows.rs  tray.rs   the two windows; the menu
-    hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, held.rs a release that macOS did not tell,
-                          hands_free.rs what a press means, guard.rs watches fn again after a sleep or a permission,
+    hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, mouse.rs the buttons of the mouse,
+                          watcher.rs the thread of these two, held.rs a release that macOS did not tell,
+                          hands_free.rs what a press means, guard.rs watches them again after a sleep or a permission,
                           places.rs the keys and the shortcuts of macOS, session.rs the lock screen
     audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound in memory,
                           recorder.rs the whole recording, analysis.rs where the voice is, convert.rs rate and WAV
@@ -151,6 +152,8 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - Do not shorten what Whisper reads with `audio_ctx`. It is three to four times faster, and it was tried: it repeats sentences, invents some on a short word, and translates.
 - `lto` stays off in `Cargo.toml`. With it, `npm run build` ends with "Undefined symbols: ___isPlatformVersionAtLeast", and `npm run check` does not see it: [Rust 164915](https://github.com/rust-lang/rust/issues/164915).
 - whisper.cpp stops the whole program on some errors, and Rust cannot catch it. That is why `open` in `local.rs` looks at the size of a model first, and why `GGML_METAL_NO_RESIDENCY` is set: without it, the app would stop with an error each time it quits with a model loaded.
+- A USB audio interface takes half a second to wake up, and opening three microphones one after the other took more than a second. `Recorder::open` opens them together and listens with the first one. The others join it, each with what the best one heard before: `Archive::goes_after`.
+- A side button of the mouse goes to the settings through `pick` in `mouse.rs`, because WebKit does not tell one from the other. An event tap that keeps a click for itself holds back the mouse while its callback runs: nothing slow there.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
 - The permission to paste is "Accessibility" until macOS 26, "Device Control and Data Access" in 27.0 to 27.2, and "System & App Protection Override" since 27.3. One link opens all three. Since 27.3, macOS shows no question, and `AXIsProcessTrusted` says yes as soon as one app was chosen: `accessibility` asks about all the apps.

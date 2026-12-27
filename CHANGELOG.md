@@ -4,6 +4,15 @@
 
 The [check](CONTRIBUTING.md) passes on all of this. What needs a hand on the keyboard is in "Not tried yet", in the [README](README.md#not-tried-yet).
 
+The microphone:
+
+- It listens about 0.2 second after the key, where it took 1.3 to 1.4 seconds. Measured on an M4 Max with a Studio Display, a USB audio interface and a camera, all off before each try. The first time after the start of the app takes about half a second. The microphones were opened one after the other: they now open together, the first one listens, and the others join it with what it already heard. Your first words are no longer lost, and the app still keeps the microphone that hears you best.
+- The bar comes at once, and says "Starting" until a microphone listens.
+
+The mouse:
+
+- The wheel button and the side buttons can be a shortcut: in Settings, click "Change" and press the button. For "Start and stop", click once to start and once to stop, or hold the button while you talk. The other apps do not get that click, so a browser does not change its page.
+
 The words:
 
 - The text comes about twice as fast after the key, and four times as fast after a minute of speech: Whisper starts to read while you talk. Measured on an M4 Max, on sound files.

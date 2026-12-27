@@ -104,6 +104,13 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> Answer<Setting
     .await?
 }
 
+/// The settings wait for a button of the mouse, or stop waiting. The `mouse-button` events tell it.
+#[tauri::command]
+pub fn pick_mouse_button(_app: AppHandle, _on: bool) {
+    #[cfg(target_os = "macos")]
+    hotkey::pick(&_app, _on);
+}
+
 // --- What the app needs before a first dictation
 
 #[derive(Serialize)]
@@ -115,6 +122,8 @@ pub struct Setup {
     control_page: &'static str,
     /// The fn key is seen, or the settings do not use it.
     fn_key: bool,
+    /// The buttons of the mouse are seen, or the settings do not use them.
+    mouse: bool,
     /// There is a model, or a key, for the chosen engine.
     speech: bool,
     shortcut_problem: Option<String>,
@@ -131,7 +140,7 @@ pub async fn get_setup(app: AppHandle) -> Answer<Setup> {
     away(move || {
         let state = app.state::<AppState>();
         let settings = state.settings.lock().clone();
-        hotkey::watch_fn(&app, &settings); // the permission can be new
+        hotkey::watch(&app, &settings); // a permission can be new
         let shortcut_problem = state.shortcut_problem.lock().clone();
         let settings_problem = *state.settings_problem.lock();
         Setup {
@@ -139,6 +148,7 @@ pub async fn get_setup(app: AppHandle) -> Answer<Setup> {
             control: permissions::control(),
             control_page: permissions::control_page(),
             fn_key: settings.hold_key != hotkey::FN || state.fn_key.lock().is_some(),
+            mouse: !hotkey::uses_mouse(&settings) || state.mouse.lock().is_some(),
             fn_use: permissions::fn_use().filter(|_| settings.hold_key == hotkey::FN),
             speech: match settings.engine {
                 Engine::Local => state.store.models().join(&settings.model).exists(),

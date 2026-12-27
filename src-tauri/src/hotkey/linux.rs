@@ -1,5 +1,5 @@
 //! Linux has no fn key that an app can see: the keyboard keeps it for itself. This has the shape of
-//! `fn_key.rs`, and the shortcuts of Wayland, which come from the desktop.
+//! `fn_key.rs` and `watcher.rs`, and the shortcuts of Wayland, which come from the desktop.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,13 +14,13 @@ use crate::settings::Settings;
 use crate::state::AppState;
 use crate::tools_linux::is_wayland;
 
-pub struct FnKey;
+pub struct Watcher;
 
-impl FnKey {
-    pub fn watch(_app: AppHandle) -> Option<Self> {
-        None
-    }
+pub fn watch(_app: AppHandle) -> Option<Watcher> {
+    None
+}
 
+impl Watcher {
     pub fn is_watching(&self) -> bool {
         false
     }

@@ -7,6 +7,7 @@ const NAMES = {
   up: "Up", down: "Down", left: "Left", right: "Right",
   minus: "-", equal: "=", bracketleft: "[", bracketright: "]", backslash: "\\",
   semicolon: ";", quote: "'", comma: ",", period: ".", slash: "/", backquote: "`",
+  mouse3: "Wheel button", mouse4: "Back side button", mouse5: "Front side button",
 };
 
 /// The keyboards of PCs have other names for these.
@@ -18,8 +19,11 @@ export const isLinux = /Linux/.test(globalThis.navigator?.userAgent ?? "");
 export const keyNames = (keys, linux = isLinux) =>
   keys.split("+").filter(Boolean).map((part) => {
     const key = part.trim().toLowerCase();
-    return (linux && PC[key]) || (NAMES[key] ?? key.toUpperCase());
+    return (linux && PC[key]) || (NAMES[key] ?? key.replace(/^mouse/, "Mouse button ").replace(/^[^ ]+$/, (name) => name.toUpperCase()));
   });
+
+/// "mouse5" is a button of the mouse.
+export const isMouse = (keys) => keys.startsWith("mouse");
 
 const CODES = {
   Space: "space", Enter: "enter", Tab: "tab", Backspace: "backspace",

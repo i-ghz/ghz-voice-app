@@ -120,9 +120,50 @@ impl Taps {
     }
 }
 
+/// A click shorter than this goes on without the button. A longer one is held to talk. Nobody can
+/// say a word in this time, and a slow click is still a click.
+const CLICK: Duration = Duration::from_millis(500);
+
+/// The button of a mouse that starts and stops: a click starts, the next one stops. When the first
+/// one is held, letting go stops.
+#[derive(Default)]
+pub struct Clicks(Mutex<Option<Instant>>);
+
+impl Clicks {
+    pub fn press(&self, now: Instant, recording: bool) -> Action {
+        *self.0.lock() = (!recording).then_some(now);
+        if recording {
+            Action::Stop
+        } else {
+            Action::Start
+        }
+    }
+
+    pub fn release(&self, now: Instant) -> Action {
+        match self.0.lock().take() {
+            None => Action::Nothing, // this press stopped the recording
+            Some(pressed_at) if now.duration_since(pressed_at) > CLICK => Action::Stop,
+            Some(_) => Action::HandsFree,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_starts_the_next_one_stops_and_a_long_one_does_both() {
+        let (clicks, start) = (Clicks::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(clicks.press(at(0), false), Action::Start);
+        assert_eq!(clicks.release(at(300)), Action::HandsFree);
+        assert_eq!(clicks.press(at(5000), true), Action::Stop);
+        assert_eq!(clicks.release(at(7000)), Action::Nothing);
+
+        assert_eq!(clicks.press(at(8000), false), Action::Start);
+        assert_eq!(clicks.release(at(10_000)), Action::Stop);
+    }
 
     struct Keyboard {
         taps: Taps,

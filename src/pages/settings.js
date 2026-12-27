@@ -2,7 +2,7 @@
 
 import { button, choice, confirm, field, select, shortcut, toggle } from "../lib/controls.js";
 import { h } from "../lib/dom.js";
-import { isLinux, LANGUAGES, size } from "../lib/format.js";
+import { isLinux, isMouse, LANGUAGES, size } from "../lib/format.js";
 import { progress } from "./dictations.js";
 
 /// Services that were read about in December 2026. Any other one with the same kind of address
@@ -117,13 +117,16 @@ function service(app) {
 
 function keys(app) {
   const { hold_key, toggle_key, again_key } = app.state.settings;
+  const pickMouse = isLinux ? null : (on) => app.act(() => app.backend.pickMouseButton(on));
   return h("section", {},
     h("h2", {}, "Shortcuts"),
     shortcut("hold-key", "Hold to talk",
       hold_key === "fn" ? "If fn also opens the emojis, choose “Do Nothing” for it in the keyboard settings of macOS." : "The text is written when you let go.",
-      hold_key, (value) => app.change({ hold_key: value }), { fn: !isLinux }),
-    shortcut("toggle-key", "Start and stop", "Press once to start, and once to stop.", toggle_key, (value) => app.change({ toggle_key: value })),
-    shortcut("again-key", "Write the last dictation again", "For a text that did not arrive, or that you want in a second place.", again_key, (value) => app.change({ again_key: value })));
+      hold_key, (value) => app.change({ hold_key: value }), { fn: !isLinux, pickMouse }),
+    shortcut("toggle-key", "Start and stop",
+      isMouse(toggle_key) ? "Click to start, and click again to stop. Or hold the button while you talk." : "Press once to start, and once to stop.",
+      toggle_key, (value) => app.change({ toggle_key: value }), { pickMouse }),
+    shortcut("again-key", "Write the last dictation again", "For a text that did not arrive, or that you want in a second place.", again_key, (value) => app.change({ again_key: value }), { pickMouse }));
 }
 
 function after(app) {

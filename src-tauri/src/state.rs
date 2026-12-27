@@ -10,7 +10,7 @@ use crate::audio::recorder::Control;
 use crate::cleanup::ollama;
 use crate::front_app::FrontApps;
 use crate::history::History;
-use crate::hotkey::{FnKey, Taps};
+use crate::hotkey::{Clicks, Taps, Watcher};
 use crate::keys::{Keychain, Keys};
 use crate::last::Last;
 use crate::paste::Paster;
@@ -32,7 +32,9 @@ pub struct AppState {
     pub paster: Arc<Paster>,
     pub front_apps: FrontApps,
     pub taps: Taps,
-    pub fn_key: Mutex<Option<FnKey>>,
+    pub fn_key: Mutex<Option<Watcher>>,
+    pub clicks: Clicks,
+    pub mouse: Mutex<Option<Watcher>>,
     /// The last dictation that started, until its text is written.
     pub session: Mutex<Option<Arc<Control>>>,
     /// Held while a text is made and written.
@@ -61,6 +63,8 @@ impl AppState {
             front_apps: FrontApps::default(),
             taps: Taps::default(),
             fn_key: Mutex::default(),
+            clicks: Clicks::default(),
+            mouse: Mutex::default(),
             session: Mutex::default(),
             writing: Mutex::default(),
             last: Mutex::default(),

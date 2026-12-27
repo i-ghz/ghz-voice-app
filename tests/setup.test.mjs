@@ -3,11 +3,11 @@ import { test } from "node:test";
 
 import { isReady } from "../src/lib/setup.js";
 
-const all = { microphone: "granted", control: "granted", fn_key: true, speech: true };
+const all = { microphone: "granted", control: "granted", fn_key: true, mouse: true, speech: true };
 
 test("a dictation needs all of its permissions and something that reads speech", () => {
   assert.equal(isReady(all, { paste: true }), true);
-  for (const missing of [{ microphone: "refused" }, { microphone: "not-asked" }, { fn_key: false }, { speech: false }]) {
+  for (const missing of [{ microphone: "refused" }, { microphone: "not-asked" }, { fn_key: false }, { mouse: false }, { speech: false }]) {
     assert.equal(isReady({ ...all, ...missing }, { paste: false }), false, JSON.stringify(missing));
   }
 });

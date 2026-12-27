@@ -20,6 +20,9 @@ test("a shortcut is shown with the names that are on a Mac", () => {
   assert.deepEqual(keyNames(""), []);
   assert.deepEqual(keyNames("ctrl+alt+v", true), ["Ctrl", "Alt", "V"]);
   assert.deepEqual(keyNames("cmd+space", true), ["Super", "Space"]);
+  assert.deepEqual(keyNames("mouse5"), ["Front side button"]);
+  assert.deepEqual(keyNames("mouse7"), ["Mouse button 7"]);
+  assert.deepEqual(keyNames("alt+f5"), ["Option", "F5"]);
 });
 
 test("a size is the one that the Finder shows", () => {

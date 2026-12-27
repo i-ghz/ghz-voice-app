@@ -289,6 +289,43 @@ test("a shortcut is changed by pressing it, and Escape changes nothing", async (
   await until(async () => (await saved()).again_key === "");
 });
 
+test("a button of the mouse becomes a shortcut, and is only looked for while the person chooses", async () => {
+  await open("Settings");
+  const picks = async () => (await calls("pick_mouse_button")).map(({ on }) => on);
+  await tell("mouse-button", "mouse4"); // nobody waits for it
+  await page.getByRole("button", { name: "Change: Start and stop" }).click();
+  await page.keyboard.press("Escape");
+  await until(async () => (await picks()).join() === "true,false");
+  await page.getByRole("button", { name: "Change: Start and stop" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus"))); // after another window
+  await until(async () => (await picks()).join() === "true,false,true,true");
+  await tell("mouse-button", "mouse5");
+  await until(async () => (await saved()).toggle_key === "mouse5");
+  assert.equal((await picks()).at(-1), false);
+  await page.getByText("Click to start, and click again to stop.").waitFor();
+  await page.getByRole("button", { name: "Dictations", exact: true }).click();
+  await page.getByText("Or press Front side button to start, and again to stop.").waitFor();
+});
+
+test("without a permission for the mouse, one step says so, and there is a way around", async () => {
+  await open("Settings");
+  await page.getByRole("button", { name: "Change: Start and stop" }).click();
+  await tell("mouse-button", "mouse5");
+  await until(async () => (await saved()).toggle_key === "mouse5");
+  await page.getByRole("button", { name: "Dictations", exact: true }).click();
+  await setUp({ mouse: false, control: "refused" });
+  const step = page.getByRole("heading", { name: "Allow the button of the mouse" });
+  await page.getByRole("heading", { name: /^Allow System/ }).waitFor();
+  assert.equal(await step.count(), 0, "the permission to paste is enough");
+  await setUp({ control: "granted" });
+  await step.waitFor();
+  await page.getByRole("button", { name: "Do without the mouse" }).click();
+  await until(async () => (await saved()).toggle_key === "");
+  assert.equal((await saved()).hold_key, "fn");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByRole("heading", { name: "Hold fn and talk." }).waitFor();
+});
+
 test("a refused change is explained, and the old value comes back", async () => {
   await open("Settings");
   await page.evaluate(() => (window.mock.commands.save_settings = () => { throw "Choose another shortcut."; }));
@@ -351,6 +388,7 @@ test("when something is missing, the bar leads to it", async () => {
 
   // A message that is closed before the answer does not come back, and the next one is itself.
   await tell("notice", "First.");
+  await tell("phase", "starting");
   await tell("phase", "listening");
   await page.waitForTimeout(40);
   await bar.getByText("Listening", { exact: true }).waitFor();
@@ -378,6 +416,8 @@ test("the bar follows a dictation", async () => {
   await page.goto(`${server.url}/pill.html`);
   const bar = page.locator(".in");
   await bar.getByText("or hold fn").waitFor();
+  await tell("phase", "starting");
+  await bar.getByText("Starting", { exact: true }).waitFor();
   await tell("phase", "listening");
   await tell("level", 0.7);
   await bar.getByText("Listening", { exact: true }).waitFor();
@@ -387,6 +427,12 @@ test("the bar follows a dictation", async () => {
   assert.equal((await calls("toggle_dictation")).length, 1);
   await tell("phase", "writing");
   await bar.getByText("Writing").waitFor();
+  // A key that is let go before the microphone is open.
+  await tell("phase", "starting");
+  await tell("hands-free", null);
+  await tell("phase", "listening");
+  await bar.getByText("Listening, hands free").waitFor();
+  await tell("phase", "writing");
   await tell("notice", "No words were heard. Try again, or check the microphone in Settings.");
   await tell("phase", "idle");
   await bar.getByText("No words were heard. Try again, or check the microphone in Settings.").waitFor();

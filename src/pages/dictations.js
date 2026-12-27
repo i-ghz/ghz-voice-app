@@ -2,7 +2,7 @@
 
 import { button, confirm, keys } from "../lib/controls.js";
 import { h } from "../lib/dom.js";
-import { plain, size, timeLeft, when } from "../lib/format.js";
+import { isMouse, plain, size, timeLeft, when } from "../lib/format.js";
 
 export const dictations = {
   async load({ state, backend }) {
@@ -30,7 +30,7 @@ function settingsProblem({ state, backend, act, refresh }) {
 /// where the way is not the usual one.
 function setup(app) {
   const { state, backend } = app;
-  const { microphone, fn_key, speech, shortcut_problem, misplaced } = state.setup;
+  const { microphone, control, fn_key, mouse, speech, shortcut_problem, misplaced } = state.setup;
   const { engine, model, paste, toggle_key } = state.settings;
   // The file is there before macOS has prepared it: the step ends with the download event.
   const preparing = engine === "local" && state.download?.file === model;
@@ -68,6 +68,17 @@ function setup(app) {
         toggle_key && button("Do without", () => app.change({ hold_key: "" }), { "aria-label": "Do without fn" }),
       ],
     },
+    // The permission to paste is enough for the mouse: no second step while that one is there.
+    !mouse && fn_key && (!paste || control === "granted") && {
+      done: false,
+      title: "Allow the button of the mouse",
+      help: "With Input Monitoring, GHZ Voice sees the button that you chose. The other apps see it too: in a browser, a side button also changes the page. The permission to paste avoids that.",
+      action: [
+        state.asked["input-monitoring"] && button("Restart", () => app.act(backend.restart), { class: "strong" }),
+        button("Allow", ask(app, "input-monitoring")),
+        button("Do without", () => app.change(withoutMouse(state.settings)), { "aria-label": "Do without the mouse" }),
+      ],
+    },
     shortcut_problem && {
       done: false,
       title: "Choose another shortcut",
@@ -76,6 +87,9 @@ function setup(app) {
     },
   ].filter(Boolean);
 }
+
+const withoutMouse = (settings) =>
+  Object.fromEntries(["hold_key", "toggle_key", "again_key"].filter((key) => isMouse(settings[key])).map((key) => [key, ""]));
 
 /// Asks macOS for a permission, then looks at the answer.
 const ask = (app, page) => () =>
@@ -169,6 +183,7 @@ function talk(app) {
   const where = paste ? "written where your cursor is" : "in the clipboard";
   const { title, action } = {
     idle: { title: hold_key ? ["Hold ", keys(hold_key), " and talk."] : ["Ready."], action: "Start a dictation" },
+    starting: { title: ["Starting."], action: "Stop and write" },
     listening: { title: ["Listening."], action: "Stop and write" },
     writing: { title: ["Writing."], action: null },
   }[state.phase];

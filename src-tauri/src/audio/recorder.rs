@@ -115,7 +115,7 @@ impl Recorder {
                 let (tell, level) = (tell.clone(), shared.clone());
                 // One after the other, three microphones took more than a second. When the
                 // recording is over, nobody receives this one: it is dropped, and closed.
-                thread::spawn(move || tell.send(Capture::open(&candidate, &level)));
+                thread::spawn(move || drop(tell.send(Capture::open(&candidate, &level))));
             }
             coming
         });
@@ -449,7 +449,8 @@ mod tests {
     fn the_first_microphone_that_opens_is_enough_to_listen() {
         let (tell, coming) = channel();
         tell.send(Err(anyhow::anyhow!("busy"))).unwrap();
-        tell.send(Ok(Capture::pretend(16_000, &[0.1; 800]))).unwrap();
+        tell.send(Ok(Capture::pretend(16_000, &[0.1; 800])))
+            .unwrap();
         // The others still open: this does not wait for them.
         assert!(first(&coming).is_ok());
 

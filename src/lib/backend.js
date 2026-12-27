@@ -7,6 +7,7 @@ const { listen } = window.__TAURI__.event;
 export const backend = {
   getSettings: () => invoke("get_settings"),
   saveSettings: (settings) => invoke("save_settings", { settings }),
+  pickMouseButton: (on) => invoke("pick_mouse_button", { on }),
   getSetup: () => invoke("get_setup"),
   askPermission: (page) => invoke("ask_permission", { page }),
   closeSettingsProblem: () => invoke("close_settings_problem"),
@@ -35,5 +36,5 @@ export const backend = {
   openDataFolder: () => invoke("open_data_folder"),
 };
 
-/// `event`: phase, level, hands-free, notice, dictation, settings or download.
+/// `event`: phase, level, hands-free, notice, dictation, settings, download or mouse-button.
 export const on = (event, tell) => listen(event, ({ payload }) => tell(payload));

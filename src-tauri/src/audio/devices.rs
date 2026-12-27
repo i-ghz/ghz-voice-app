@@ -151,8 +151,7 @@ fn ids() -> Option<Vec<u32>> {
     };
     let each = size_of::<u32>();
     let mut size = 0;
-    let status =
-        unsafe { AudioObjectGetPropertyDataSize(SYSTEM, &devices, 0, null(), &mut size) };
+    let status = unsafe { AudioObjectGetPropertyDataSize(SYSTEM, &devices, 0, null(), &mut size) };
     if status != 0 {
         return None;
     }

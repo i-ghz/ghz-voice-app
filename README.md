@@ -59,7 +59,7 @@ For the shortest way, take "Copy only" and "Do without": the microphone is then 
 | --- | --- | --- |
 | Microphone | To hear you. It is open only while you dictate | Nothing works |
 | The one to control other apps, see below | To press Command V for you in the app you write in | The text is copied, and you paste it |
-| Input Monitoring | To see when the fn key goes down and up | Use Control Option D, or another key to hold |
+| Input Monitoring | To see when the fn key goes down and up | Use Control Option D, another key to hold, or a button of the mouse |
 
 The app asks for each one after a click, never by itself. The only exception is the microphone, if your first dictation comes before that click.
 
@@ -82,6 +82,8 @@ macOS warns you several times, because this permission allows much more than a p
 ### The rest
 
 For fn, the app looks at the modifier keys (fn, Shift, Control and so on) and at no other key: [src-tauri/src/hotkey/fn_key.rs](src-tauri/src/hotkey/fn_key.rs). While fn is down, it also asks macOS when a key was last pressed, to tell fn and an arrow from a dictation: macOS gives a time, never the key. For a shortcut that you hold, it asks if the key of that shortcut is still down.
+
+A button of the mouse is a shortcut only if you choose one. The app then sees the wheel button and the side buttons, never the left and the right one: [src-tauri/src/hotkey/mouse.rs](src-tauri/src/hotkey/mouse.rs). The permission to paste is enough for that, and the click does not go to the other apps. With Input Monitoring alone, it also goes to them: a side button then changes the page of a browser too.
 
 A recent macOS can also ask if GHZ Voice may paste from other apps, the first time it writes a text. It needs that to read what you had copied, and to put it back. If you say no, the app is written to paste the dictation all the same, and to leave it in the clipboard in place of what you had copied.
 
@@ -112,7 +114,7 @@ For anything else, `debug.log` in the data folder says what happened. It never c
 
 ## What it does
 
-- Hold fn to talk. Press it twice to talk without holding it, and once more to stop. Control Option D also starts and stops. Escape forgets the dictation. Every shortcut can be changed.
+- Hold fn to talk. Press it twice to talk without holding it, and once more to stop. Control Option D also starts and stops. Escape forgets the dictation. Every shortcut can be changed, and can be a button of the mouse: the wheel, or one on the side.
 - A text did not arrive, or you want it in a second place: Control Command V writes the last dictation again. The icon in the menu bar can also copy it.
 - Talk again at once: the next dictation does not wait for the text of the last one. With fn, a space is put between two dictations that follow each other.
 - The text is pasted in the app where you started to talk, at its cursor. Then your clipboard gets back what you had copied, pictures and files included.
@@ -167,7 +169,7 @@ To remove everything, quit the app, then delete:
 - A dictation stops after five minutes, and says so. It also stops when the Mac sleeps for more than five seconds and, when no key is held, after 30 seconds of silence.
 - The text comes at the end, not while you talk.
 - Whisper makes mistakes, and can invent a few words on a noise. The app refuses the ones it is known for on a silence.
-- When you did not choose a microphone, the app opens up to four of them for a few seconds and keeps the one that hears you best. It leaves headsets for last, because their sound gets worse when their microphone opens.
+- When you did not choose a microphone, the app opens up to four of them for a few seconds and keeps the one that hears you best. It listens with the first one that is open, about 0.2 second after the key, while a USB audio interface can need 0.6 second to wake up. If you choose that one by its name, wait for "Listening" before you talk. It leaves headsets for last, because their sound gets worse when their microphone opens.
 - macOS says that a password is being typed as long as an app asks for it. Some terminals can ask all the time ("Secure Keyboard Entry"): what you dictate then is written, and not kept in the history.
 - The clipboard comes back two seconds after the paste. An app that reads it later than that would paste what you had copied before. If you press Command V yourself in these two seconds, you get the dictation.
 - The text waits until you let go of Shift, Control and Option: with them, Command V is another shortcut. After 30 seconds it is not pasted: you find it in the history, and what you had copied is still in the clipboard. Without the history, or in a password field, it is copied instead.
@@ -184,6 +186,7 @@ Version 0.2.0 was put together from a private app, and it was not used day to da
 - the microphone, the fn key and the paste in other apps
 - the questions of macOS, the one about your clipboard included, and what happens after you refuse and change your mind
 - the steps of macOS 27.3 for the permission to paste, from start to end, and the "Restart" button. The names of its pages were read on a Mac with 27.3. That "Choose Apps" loses the keys comes from what the makers of other apps saw
+- a button of the mouse as a shortcut
 - the fn key after a sleep, after a permission that was turned off and on, and next to other keys, such as fn and an arrow
 - a dictation when the Mac gets locked, and a shortcut that macOS keeps for itself
 - a microphone that is unplugged while you talk, and a password field

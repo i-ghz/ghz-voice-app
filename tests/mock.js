@@ -33,6 +33,7 @@ const app = {
     control: isNew ? "refused" : "granted",
     control_page: "System & App Protection Override",
     fn_key: !isNew,
+    mouse: true,
     speech: !isNew,
     shortcut_problem: null,
     settings_problem: null,
@@ -59,11 +60,12 @@ const commands = {
     app.settings = settings;
     return settings;
   },
+  pick_mouse_button: () => null,
   get_setup: () => app.setup,
   ask_permission: ({ page }) => {
     if (page === "microphone") app.setup.microphone = "granted";
     if (page === "accessibility") app.setup.control = "granted";
-    if (page === "input-monitoring") app.setup.fn_key = true;
+    if (page === "input-monitoring") app.setup.fn_key = app.setup.mouse = true;
   },
   close_settings_problem: () => { app.setup.settings_problem = null; },
   restart: () => null,

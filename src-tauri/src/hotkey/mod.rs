@@ -1,7 +1,7 @@
 //! The shortcuts: one to start and stop, one to hold while talking, one to write the last text again.
 //!
 //! macOS gives an app any shortcut except the fn key alone. That one is seen by `fn_key.rs`,
-//! which needs a permission.
+//! which needs a permission. The buttons of the mouse are seen by `mouse.rs`.
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod fn_key;
@@ -10,9 +10,13 @@ mod guard;
 mod hands_free;
 mod held;
 #[cfg(target_os = "macos")]
+mod mouse;
+#[cfg(target_os = "macos")]
 mod places;
 #[cfg(target_os = "macos")]
 mod session;
+#[cfg(target_os = "macos")]
+mod watcher;
 
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,15 +32,36 @@ use crate::dictation::By;
 use crate::settings::Settings;
 use crate::state::AppState;
 use crate::{dictation, permissions};
-pub use fn_key::FnKey;
 #[cfg(target_os = "linux")]
-pub use fn_key::{command, watch_desktop};
-pub use hands_free::Taps;
+pub use fn_key::{command, watch_desktop, Watcher};
+pub use hands_free::{Clicks, Taps};
+#[cfg(target_os = "macos")]
+pub use mouse::pick;
 #[cfg(target_os = "macos")]
 pub use session::is_here;
+#[cfg(target_os = "macos")]
+pub use watcher::Watcher;
 
 /// The hold key that is not a shortcut.
 pub const FN: &str = "fn";
+
+/// The button that macOS calls 4 in "mouse5", the fifth one. The left and the right one are no
+/// shortcut, and Linux has none of them.
+fn mouse_button(keys: &str) -> Option<i64> {
+    let button: i64 = keys.strip_prefix("mouse")?.parse().ok()?;
+    (cfg!(target_os = "macos") && (3..=32).contains(&button)).then_some(button - 1)
+}
+
+/// The settings have a button of the mouse among the shortcuts.
+pub fn uses_mouse(settings: &Settings) -> bool {
+    [
+        &settings.toggle_key,
+        &settings.hold_key,
+        &settings.again_key,
+    ]
+    .iter()
+    .any(|keys| mouse_button(keys).is_some())
+}
 
 /// Reads "ctrl+alt+d". A letter alone is refused: nobody could type it any more.
 fn parse(keys: &str) -> Result<Shortcut, String> {
@@ -61,11 +86,19 @@ fn parse(keys: &str) -> Result<Shortcut, String> {
 pub fn check(settings: &Settings) -> Result<(), String> {
     let hold = Some(&settings.hold_key).filter(|keys| *keys != FN);
     let all = [Some(&settings.toggle_key), hold, Some(&settings.again_key)];
-    let mut taken = Vec::new();
+    let (mut taken, mut buttons) = (Vec::new(), Vec::new());
+    let same = || Err("Two shortcuts are the same. Choose another one.".to_owned());
     for keys in all.into_iter().flatten().filter(|keys| !keys.is_empty()) {
+        if let Some(button) = mouse_button(keys) {
+            if buttons.contains(&button) {
+                return same();
+            }
+            buttons.push(button);
+            continue;
+        }
         let shortcut = parse(keys)?;
         if taken.contains(&shortcut) {
-            return Err("Two shortcuts are the same. Choose another one.".to_owned());
+            return same();
         }
         taken.push(shortcut);
     }
@@ -98,7 +131,7 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<(), String> {
         shortcuts.register(shortcut).is_ok()
     });
     *IN_PLACE.lock() = in_place;
-    watch_fn(app, settings);
+    watch(app, settings);
     #[cfg(target_os = "macos")]
     guard::start(app);
     problem.map_or(Ok(()), Err)
@@ -112,7 +145,9 @@ fn put_in_place(
     mut register: impl FnMut(Shortcut) -> bool,
 ) -> (Vec<Shortcut>, Option<String>) {
     let (mut in_place, mut problem) = (Vec::new(), None);
-    for keys in all.iter().filter(|keys| !keys.is_empty() && **keys != FN) {
+    let is_shortcut =
+        |keys: &&&String| !keys.is_empty() && **keys != FN && mouse_button(keys).is_none();
+    for keys in all.iter().filter(is_shortcut) {
         let Ok(shortcut) = parse(keys) else { continue }; // `check` said why
         if register(shortcut) {
             in_place.push(shortcut);
@@ -135,9 +170,11 @@ fn is_taken(_shortcut: &Shortcut) -> bool {
     false
 }
 
-/// Starts or stops to look at the fn key. Called again after the permission is given.
-pub fn watch_fn(app: &AppHandle, settings: &Settings) {
+/// Starts or stops to look at the fn key and at the mouse. Called again after a permission is given.
+pub fn watch(app: &AppHandle, settings: &Settings) {
     watch_or_not(app, settings.hold_key == FN, false);
+    #[cfg(target_os = "macos")]
+    watch_mouse_or_not(app, uses_mouse(settings), false);
 }
 
 /// The same, with the settings of now. `anew`: also when a watcher is there.
@@ -147,10 +184,38 @@ fn look_at_fn(app: &AppHandle, anew: bool) {
     watch_or_not(app, is_wanted, anew);
 }
 
+/// The same for the mouse.
+#[cfg(target_os = "macos")]
+fn look_at_mouse(app: &AppHandle, anew: bool) {
+    let is_wanted = uses_mouse(&app.state::<AppState>().settings.lock());
+    watch_mouse_or_not(app, is_wanted, anew);
+}
+
 fn watch_or_not(app: &AppHandle, is_wanted: bool, anew: bool) {
-    let state = app.state::<AppState>();
-    let mut watcher = state.fn_key.lock();
     let is_allowed = permissions::input_monitoring();
+    let watcher = &app.state::<AppState>().fn_key;
+    keep_watching(watcher, is_wanted, is_allowed, anew, || {
+        fn_key::watch(app.clone())
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn watch_mouse_or_not(app: &AppHandle, is_wanted: bool, anew: bool) {
+    let is_allowed = is_wanted && mouse::is_allowed();
+    let watcher = &app.state::<AppState>().mouse;
+    keep_watching(watcher, is_wanted, is_allowed, anew, || {
+        mouse::watch(app.clone())
+    });
+}
+
+fn keep_watching(
+    watcher: &Mutex<Option<Watcher>>,
+    is_wanted: bool,
+    is_allowed: bool,
+    anew: bool,
+    start: impl FnOnce() -> Option<Watcher>,
+) {
+    let mut watcher = watcher.lock();
     let is_dead = watcher.as_ref().is_some_and(|w| !w.is_watching());
     // The permission can go away while the app runs: the window must then ask for it again.
     if !is_wanted || !is_allowed || is_dead || anew {
@@ -160,7 +225,7 @@ fn watch_or_not(app: &AppHandle, is_wanted: bool, anew: bool) {
     }
     // Without the permission, trying would make macOS ask for it: only a click does that.
     if is_wanted && is_allowed && watcher.is_none() {
-        *watcher = FnKey::watch(app.clone());
+        *watcher = start();
     }
 }
 
@@ -331,6 +396,22 @@ mod tests {
         assert_eq!(with("f5", "alt+space"), Ok(()));
         assert_eq!(with("cmd+shift+period", ""), Ok(()));
         assert_eq!(with("", "fn"), Ok(()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_button_of_the_mouse_is_a_shortcut_and_the_two_main_ones_are_not() {
+        assert_eq!(with("mouse5", "fn"), Ok(()));
+        assert_eq!(with("mouse5", "mouse4"), Ok(()));
+        assert!(with("mouse5", "mouse5").is_err(), "twice the same");
+        for no in ["mouse1", "mouse2", "mouse0", "mouse99", "mouse", "mousex"] {
+            assert!(with(no, "fn").is_err(), "{no}");
+        }
+        // macOS is not asked for it as for a key.
+        let all = ["mouse5".to_owned(), "f5".to_owned()];
+        let all: Vec<&String> = all.iter().collect();
+        let (in_place, problem) = put_in_place(&all, |_| false, |_| true);
+        assert_eq!((in_place.len(), problem), (1, None));
     }
 
     #[test]

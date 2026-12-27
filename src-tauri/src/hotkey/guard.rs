@@ -1,14 +1,16 @@
-//! Keeps the fn key alive while the app runs. macOS can stop showing it without a word: after a
-//! sleep, or when the permission is taken away and given back. Then this looks at it anew, and
-//! nobody has to open the window or to start the app again.
+//! Keeps the fn key and the mouse alive while the app runs. macOS can stop showing them without a
+//! word: after a sleep, or when the permission is taken away and given back. Then this looks at them
+//! anew, and nobody has to open the window or to start the app again.
 
 use std::ffi::{c_char, c_int};
 use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tauri::{AppHandle, Manager};
 
+use super::watcher::Watcher;
 use crate::clock::Clock;
 use crate::state::AppState;
 
@@ -34,20 +36,30 @@ pub fn start(app: &AppHandle) {
 fn watch(app: &AppHandle) {
     let permissions = Changes::new();
     let mut clock = Clock::now();
-    let mut rounds = Rounds::default();
+    let (mut fn_rounds, mut mouse_rounds) = (Rounds::default(), Rounds::default());
+    let now = |watcher: &Mutex<Option<Watcher>>| match watcher.lock().as_ref() {
+        Some(watcher) => (watcher.is_watching(), watcher.is_held()),
+        None => (false, false),
+    };
     loop {
         thread::sleep(TICK);
         let is_new = clock.slept() | permissions.any();
         let state = app.state::<AppState>();
-        let is_wanted = state.settings.lock().hold_key == super::FN;
-        let (is_watching, is_held) = match state.fn_key.lock().as_ref() {
-            Some(watcher) => (watcher.is_watching(), watcher.is_held()),
-            None => (false, false),
+        let (wants_fn, wants_mouse) = {
+            let settings = state.settings.lock();
+            (settings.hold_key == super::FN, super::uses_mouse(&settings))
         };
-        match rounds.next(is_wanted, is_watching, is_held, is_new) {
+        let (is_watching, is_held) = now(&state.fn_key);
+        match fn_rounds.next(wants_fn, is_watching, is_held, is_new) {
             Next::Leave => {}
             Next::Look => super::look_at_fn(app, false),
             Next::Renew => super::look_at_fn(app, true),
+        }
+        let (is_watching, is_held) = now(&state.mouse);
+        match mouse_rounds.next(wants_mouse, is_watching, is_held, is_new) {
+            Next::Leave => {}
+            Next::Look => super::look_at_mouse(app, false),
+            Next::Renew => super::look_at_mouse(app, true),
         }
     }
 }

@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use core_foundation::base::TCFType;
@@ -13,15 +13,15 @@ use core_foundation::runloop::{
 };
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
-    CGEventType, EventField,
+    CGEventType, CallbackResult, EventField,
 };
 use tauri::{AppHandle, Manager};
 
 use super::hands_free::{Action, SECOND_TAP};
 use super::held::Held;
 use super::places::KEYBOARD;
+use super::watcher::Watcher;
 use crate::dictation::{self, By};
-use crate::log::note;
 use crate::state::AppState;
 use crate::{paste, permissions};
 
@@ -56,53 +56,12 @@ fn last_key(now: Instant) -> Option<Instant> {
     now.checked_sub(Duration::try_from_secs_f64(ago).ok()?)
 }
 
-/// The thread that looks at the key.
-pub struct FnKey {
-    run_loop: CFRunLoop,
-    stopping: Arc<AtomicBool>,
-    held: Arc<Held>,
-    thread: JoinHandle<()>,
+/// `None` when macOS refuses.
+pub fn watch(app: AppHandle) -> Option<Watcher> {
+    Watcher::start(app, run, "macOS refused to show the fn key")
 }
 
-impl FnKey {
-    /// `None` when macOS refuses.
-    pub fn watch(app: AppHandle) -> Option<Self> {
-        let (tell, told) = mpsc::channel();
-        let stopping = Arc::new(AtomicBool::new(false));
-        let held = Arc::new(Held::default());
-        let (stopping_inside, held_inside) = (stopping.clone(), held.clone());
-        let thread = thread::spawn(move || {
-            if run(app, &tell, &stopping_inside, &held_inside).is_none() {
-                note("macOS refused to show the fn key");
-            }
-        });
-        let run_loop = told.recv().ok()?;
-        Some(Self {
-            run_loop,
-            stopping,
-            held,
-            thread,
-        })
-    }
-
-    pub fn is_held(&self) -> bool {
-        self.held.is_down()
-    }
-
-    /// False when macOS closed the door, for example after the permission was taken away.
-    pub fn is_watching(&self) -> bool {
-        !self.thread.is_finished()
-    }
-
-    pub fn stop(self) {
-        // `run_loop.stop` is lost between two checks: the flag is not.
-        self.stopping.store(true, Ordering::Release);
-        self.run_loop.stop();
-        let _ = self.thread.join();
-    }
-}
-
-/// Runs until `FnKey::stop`. Tells its run loop once everything is in place.
+/// See `Watcher::start`.
 fn run(
     app: AppHandle,
     tell: &mpsc::Sender<CFRunLoop>,
@@ -128,7 +87,7 @@ fn run(
                     // The person took the permission away. `guard.rs` waits for it to come back.
                     stopping_inside.store(true, Ordering::Release);
                     CFRunLoop::get_current().stop();
-                    return None;
+                    return CallbackResult::Keep;
                 }
                 let port = port_inside.load(Ordering::Acquire);
                 if port != 0 {
@@ -138,22 +97,22 @@ fn run(
                 if is_down_now() && held_inside.event(true) {
                     changed(&app_inside, true);
                 }
-                return None;
+                return CallbackResult::Keep;
             }
             // Nothing is logged here: this runs for each modifier key, in each app.
             let is_down = is_down_after(event, &held_inside, is_down_now);
             if held_inside.event(is_down) {
                 changed(&app_inside, is_down);
             }
-            None
+            CallbackResult::Keep
         },
     )
     .ok()?;
     port.store(
-        tap.mach_port.as_concrete_TypeRef() as usize,
+        tap.mach_port().as_concrete_TypeRef() as usize,
         Ordering::Release,
     );
-    let source = tap.mach_port.create_runloop_source(0).ok()?;
+    let source = tap.mach_port().create_runloop_source(0).ok()?;
     let run_loop = CFRunLoop::get_current();
     unsafe { run_loop.add_source(&source, kCFRunLoopCommonModes) };
     tap.enable();

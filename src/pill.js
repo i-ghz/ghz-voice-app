@@ -14,6 +14,7 @@ const stop = () => button("Stop", backend.toggleDictation, { class: "strong" });
 function parts() {
   const { hold_key, toggle_key } = state.settings;
   const shortcut = hold_key || toggle_key;
+  if (state.phase === "starting") return [bars(), h("span", { class: "grow" }, "Starting"), stop()];
   if (state.phase === "listening") {
     return [bars(), h("span", { class: "grow" }, state.handsFree ? "Listening, hands free" : "Listening"), stop()];
   }
@@ -50,7 +51,8 @@ function tell(notice) {
 
 on("phase", (phase) => {
   state.phase = phase;
-  if (phase === "listening") Object.assign(state, { handsFree: false, notice: "" });
+  // Not later: a quick press is let go before the microphone is open.
+  if (phase === "starting") Object.assign(state, { handsFree: false, notice: "" });
   draw();
 });
 on("hands-free", () => {
