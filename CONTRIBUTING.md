@@ -1,10 +1,10 @@
 # Work on your copy
 
-This repository does not change any more: nobody reads issues or pull requests here. [Fork it](https://github.com/i-ghz/ghz-voice-app/fork), or make a repository of your own from it, private if you want. The [MIT licence](LICENSE) allows both. What follows is how the project was made, and it goes on working in your copy.
+Nobody reads issues or pull requests here. [Fork it](https://github.com/i-ghz/ghz-voice-app/fork), or make a repository of your own from it, private if you want. The [MIT licence](LICENSE) allows both. What follows is how the project was made, and it goes on working in your copy.
 
 ## What you need
 
-What the [README](README.md#install-it) lists, then:
+What the [README](README.md#build-it-yourself) lists, then:
 
 ```sh
 npm install
@@ -37,7 +37,7 @@ The project was made with Rust 1.94.1. A more recent one can give warnings that 
 
 ## What GitHub runs
 
-Each push and pull request to `main` runs [the same check](.github/workflows/check.yml) on macOS 26, then builds the app. It uses no secret. A fork has it turned off until you allow it in its Actions tab. It never ran before this repository was published, so its first run can need a correction. On a private repository, GitHub charges for the minutes of macOS.
+Each push and pull request to `main` runs [the same check](.github/workflows/check.yml) on macOS 26, then builds the app. It uses no secret. A fork has it turned off until you allow it in its Actions tab. It has not run to its end yet: on 25 and 26 December 2026, GitHub had no Mac free for its first two runs and cancelled them after 15 minutes. Its first full run can need a correction. On a private repository, GitHub charges for the minutes of macOS.
 
 ## Give the app to other people
 

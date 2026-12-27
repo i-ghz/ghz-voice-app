@@ -161,6 +161,20 @@ p {
   padding-bottom: 0;
 }
 
+.steps .help + .help {
+  margin-top: 6px;
+}
+
+/* A step with a second way around: its buttons go under the text. */
+.steps li:has(.side > :nth-child(2)) {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.steps li:has(.side > :nth-child(2)) > .grow {
+  flex-basis: 100%;
+}
+
 .steps .done {
   color: var(--fg-2);
 }
@@ -303,6 +317,7 @@ label,
 
 .side {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -452,6 +467,10 @@ progress::-webkit-progress-value {
 }
 
 /* The history */
+
+.side > input {
+  flex: 1;
+}
 
 .head {
   display: flex;

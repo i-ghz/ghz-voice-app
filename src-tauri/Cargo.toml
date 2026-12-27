@@ -25,10 +25,9 @@ tauri-plugin-single-instance = "2"
 cpal = "0.15"
 hound = "3"
 rubato = "0.15"
-tempfile = "3"
 
 # Speech to text, on this Mac or with a service
-whisper-rs = "0.14"
+whisper-rs = "0.16"
 reqwest = { version = "0.12", features = ["blocking", "json", "multipart"] }
 sha2 = "0.10"
 
@@ -36,18 +35,22 @@ anyhow = "1"
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# To know if the app runs from its disk image
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { version = "0.14", features = ["metal"] }
+whisper-rs = { version = "0.16", features = ["metal"] }
 # The keychain, the clipboard, the keys, the permissions
 keyring = { version = "3", features = ["apple-native"] }
 security-framework = "3"
 block2 = "0.6"
 core-foundation = "0.10"
-core-graphics = "0.24"
+core-graphics = "0.25"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
+    "block2",
+    "NSEvent",
     "NSPasteboard",
     "NSPasteboardItem",
     "NSRunningApplication",
@@ -70,5 +73,7 @@ zbus = "5"
 
 [profile.release]
 codegen-units = 1
-lto = true
+# Not "thin" nor true: whisper.cpp asks for the version of macOS with a function that Rust has, and
+# these two drop it before the link. https://github.com/rust-lang/rust/issues/164915
+lto = "off"
 strip = true

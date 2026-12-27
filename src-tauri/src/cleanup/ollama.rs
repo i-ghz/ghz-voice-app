@@ -9,8 +9,8 @@ use crate::failure::Failure;
 
 pub const URL: &str = "http://127.0.0.1:11434";
 
-/// For one correction, all requests included. Later, the simple rules are used instead.
-pub const PATIENCE: Duration = Duration::from_secs(60);
+/// Loading a model takes a while: it is done while the person talks, not when the text waits.
+const LOADING: Duration = Duration::from_secs(60);
 
 /// Without the proxy of the system and without redirections: Ollama is on this Mac.
 pub fn client() -> Client {
@@ -51,6 +51,43 @@ pub fn ask(
     patience: Duration,
 ) -> Result<String, Failure> {
     let deadline = Instant::now() + patience;
+    let model = pick(client, url, model, patience)?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    let request = client.post(format!("{url}/api/generate")).timeout(left);
+    let answer = json_of(request.json(&json!({
+        "model": model,
+        "system": system,
+        "prompt": text,
+        "stream": false,
+        "think": false,
+        "options": options(),
+    })))?;
+    let text = answer.get("response").and_then(Value::as_str);
+    match text {
+        Some(text) if answer.get("done_reason") != Some(&json!("length")) => Ok(text.to_owned()),
+        _ => Err(Failure::new(
+            "Ollama did not finish its answer.",
+            "ollama: answer cut",
+        )),
+    }
+}
+
+/// The same for the two requests: with others, Ollama loads the model again.
+fn options() -> Value {
+    // Five minutes of speech, twice, with the rules around them.
+    json!({ "temperature": 0.2, "num_ctx": 8192, "num_predict": 4096 })
+}
+
+/// Asks Ollama to load the model, and nothing else: there is no text in this request.
+pub fn warm_up(client: &Client, url: &str, model: &str) -> Result<(), Failure> {
+    let model = pick(client, url, model, LOADING)?;
+    let request = client.post(format!("{url}/api/generate")).timeout(LOADING);
+    json_of(request.json(&json!({ "model": model, "stream": false, "options": options() })))
+        .map(|_| ())
+}
+
+/// The name of a model that is on this Mac, or why there is none.
+fn pick(client: &Client, url: &str, model: &str, patience: Duration) -> Result<String, Failure> {
     let here = list(client.get(format!("{url}/api/tags")).timeout(patience))?;
     let first = here.first().ok_or_else(|| {
         Failure::new(
@@ -65,25 +102,7 @@ pub fn ask(
     if !here.iter().any(is_it) {
         return Err(no_such_model());
     }
-    let left = deadline.saturating_duration_since(Instant::now());
-    let request = client.post(format!("{url}/api/generate")).timeout(left);
-    let answer = json_of(request.json(&json!({
-        "model": model,
-        "system": system,
-        "prompt": text,
-        "stream": false,
-        "think": false,
-        // Five minutes of speech, twice, with the rules around them.
-        "options": { "temperature": 0.2, "num_ctx": 8192, "num_predict": 4096 },
-    })))?;
-    let text = answer.get("response").and_then(Value::as_str);
-    match text {
-        Some(text) if answer.get("done_reason") != Some(&json!("length")) => Ok(text.to_owned()),
-        _ => Err(Failure::new(
-            "Ollama did not finish its answer.",
-            "ollama: answer cut",
-        )),
-    }
+    Ok(model.to_owned())
 }
 
 fn no_such_model() -> Failure {
@@ -144,6 +163,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(failure.shown, "Ollama took too long.");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_model_is_loaded_without_any_text() {
+        let server = Server::start([
+            Answer::json(200, r#"{"models": [{"name": "one:7b"}]}"#),
+            Answer::json(200, r#"{"done_reason": "load"}"#),
+        ]);
+        assert_eq!(warm_up(&client(), &server.url, ""), Ok(()));
+        let request = &server.requests()[1];
+        assert!(request.contains(r#""model":"one:7b""#));
+        assert!(!request.contains("prompt"));
     }
 
     #[test]

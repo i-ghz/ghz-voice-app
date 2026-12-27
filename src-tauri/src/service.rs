@@ -11,8 +11,8 @@ use crate::audio::convert::wav;
 use crate::failure::Failure;
 use crate::keys::Keys;
 
-/// For one dictation, retry included.
-const PATIENCE: Duration = Duration::from_secs(60);
+/// For one recording, retry included.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Neither follows a redirection: a key only goes to the address it was given for.
 pub struct Clients {
@@ -103,10 +103,11 @@ impl<'a> Service<'a> {
         model: &str,
         samples: &[f32],
         language: Option<&str>,
+        patience: Duration,
     ) -> Result<String, Failure> {
         let wav = wav(samples)
             .map_err(|e| Failure::new("Could not prepare the sound.", e.to_string()))?;
-        let answer = self.send(|| {
+        let answer = self.send(patience, || {
             let file = multipart::Part::bytes(wav.clone())
                 .file_name("dictation.wav")
                 .mime_str("audio/wav")
@@ -125,7 +126,13 @@ impl<'a> Service<'a> {
     }
 
     /// Only the fields that every compatible service knows: some refuse a temperature.
-    pub fn ask(&self, model: &str, system: &str, text: &str) -> Result<String, Failure> {
+    pub fn ask(
+        &self,
+        model: &str,
+        system: &str,
+        text: &str,
+        patience: Duration,
+    ) -> Result<String, Failure> {
         let body = json!({
             "model": model,
             "messages": [
@@ -133,7 +140,7 @@ impl<'a> Service<'a> {
                 {"role": "user", "content": text},
             ],
         });
-        let answer = self.send(|| {
+        let answer = self.send(patience, || {
             self.client
                 .post(format!("{}/chat/completions", self.url))
                 .json(&body)
@@ -145,8 +152,12 @@ impl<'a> Service<'a> {
     }
 
     /// Tries a second time after a network error, a limit or a problem of the service.
-    fn send(&self, request: impl Fn() -> RequestBuilder) -> Result<Value, Failure> {
-        let deadline = Instant::now() + PATIENCE;
+    fn send(
+        &self,
+        patience: Duration,
+        request: impl Fn() -> RequestBuilder,
+    ) -> Result<Value, Failure> {
+        let deadline = Instant::now() + patience;
         let mut first = true;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -179,7 +190,7 @@ impl<'a> Service<'a> {
                     "network error",
                 ),
             };
-            if !std::mem::take(&mut first) {
+            if !std::mem::take(&mut first) || Instant::now() >= deadline {
                 return Err(failure);
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -273,7 +284,7 @@ mod tests {
         let server = Server::start([Answer::json(200, r#"{"text": " Bonjour. "}"#)]);
         let client = Clients::default();
         let text = service(&client, &server)
-            .transcribe("some-model", &[0.1; 1600], Some("fr"))
+            .transcribe("some-model", &[0.1; 1600], Some("fr"), PATIENCE)
             .unwrap();
         assert_eq!(text, "Bonjour.");
         let [request] = server.requests().try_into().unwrap();
@@ -293,21 +304,30 @@ mod tests {
             Answer::json(200, r#"{"choices": [{"message": {"content": "ok"}}]}"#),
         ]);
         let client = Clients::default();
-        assert_eq!(service(&client, &server).ask("m", "s", "t").unwrap(), "ok");
+        assert_eq!(
+            service(&client, &server)
+                .ask("m", "s", "t", PATIENCE)
+                .unwrap(),
+            "ok"
+        );
         assert_eq!(server.requests().len(), 2);
 
         let server = Server::start([Answer::json(
             401,
             r#"{"error": {"message": "bad test-key"}}"#,
         )]);
-        let failure = service(&client, &server).ask("m", "s", "t").unwrap_err();
+        let failure = service(&client, &server)
+            .ask("m", "s", "t", PATIENCE)
+            .unwrap_err();
         assert_eq!(server.requests().len(), 1);
         assert_eq!(failure.logged, "HTTP 401");
         assert!(!failure.shown.contains("test-key"));
 
         let said = r#"{"error": {"message": "bad test-key"}}"#;
         let server = Server::start([Answer::json(400, said)]);
-        let failure = service(&client, &server).ask("m", "s", "t").unwrap_err();
+        let failure = service(&client, &server)
+            .ask("m", "s", "t", PATIENCE)
+            .unwrap_err();
         assert_eq!(failure.logged, "HTTP 400");
         assert!(
             failure.shown.ends_with("bad (your key)"),
@@ -321,7 +341,9 @@ mod tests {
         let other = Server::start([Answer::json(200, "{}")]);
         let server = Server::start([Answer::redirect(&other.url)]);
         let client = Clients::default();
-        assert!(service(&client, &server).ask("m", "s", "t").is_err());
+        assert!(service(&client, &server)
+            .ask("m", "s", "t", PATIENCE)
+            .is_err());
         assert!(other.requests().is_empty());
     }
 
@@ -330,7 +352,19 @@ mod tests {
         let cut = r#"{"choices": [{"finish_reason": "length", "message": {"content": "half"}}]}"#;
         let server = Server::start([Answer::json(200, cut)]);
         assert!(service(&Clients::default(), &server)
-            .ask("m", "s", "t")
+            .ask("m", "s", "t", PATIENCE)
             .is_err());
+    }
+
+    #[test]
+    fn a_service_that_never_answers_is_not_waited_for() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let (clients, keys) = (Clients::default(), InMemory::default());
+        let service = Service::open(&clients, &url, &keys).unwrap();
+        let started = Instant::now();
+        let failure = service.ask("m", "s", "t", Duration::from_millis(300));
+        assert_eq!(failure.unwrap_err().logged, "timeout");
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

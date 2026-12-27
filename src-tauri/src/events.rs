@@ -11,6 +11,8 @@ use crate::settings::Settings;
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     Idle,
+    /// The microphone opens. It does not hear yet.
+    Starting,
     Listening,
     Writing,
 }
@@ -46,6 +48,12 @@ pub fn hands_free(app: &AppHandle) {
 /// Something to read, in plain words.
 pub fn notice(app: &AppHandle, text: &str) {
     emit(app, "notice", text);
+}
+
+/// The button that was pressed while the settings wait for one: "mouse5".
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn mouse_button(app: &AppHandle, name: &str) {
+    emit(app, "mouse-button", name);
 }
 
 pub fn dictation(app: &AppHandle, entry: &Entry) {

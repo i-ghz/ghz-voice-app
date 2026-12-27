@@ -58,6 +58,21 @@ pub fn is_model_name(file: &str) -> bool {
     file.starts_with("ggml-") && file.ends_with(".bin") && file.chars().all(safe)
 }
 
+/// The smallest Whisper there is, compressed, takes 30 MB.
+const LEAST_BYTES: u64 = 10_000_000;
+
+/// False for a file that is only a part of a model: a copy or a disk that stopped in the middle.
+pub fn is_whole(path: &Path) -> bool {
+    let Ok(bytes) = path.metadata().map(|file| file.len()) else {
+        return false;
+    };
+    let file = path.file_name().unwrap_or_default();
+    match ALL.iter().find(|model| model.file == file) {
+        Some(model) => bytes == model.bytes,
+        None => bytes >= LEAST_BYTES,
+    }
+}
+
 /// A line of the list in the window.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Listed {

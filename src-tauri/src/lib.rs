@@ -10,6 +10,7 @@ mod audio;
 #[doc(hidden)] // for examples/bench.rs only
 pub mod bench;
 mod cleanup;
+mod clock;
 mod commands;
 mod dictation;
 mod events;
@@ -21,6 +22,7 @@ mod hotkey;
 #[cfg_attr(target_os = "linux", path = "keys_linux.rs")]
 mod keys;
 mod last;
+mod leftovers;
 mod log;
 mod login;
 #[cfg_attr(target_os = "linux", path = "paste_linux.rs")]
@@ -66,8 +68,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
+            commands::pick_mouse_button,
             commands::get_setup,
             commands::ask_permission,
+            commands::close_settings_problem,
+            commands::restart,
             commands::microphones,
             commands::list_models,
             commands::download_model,
@@ -90,8 +95,17 @@ pub fn run() {
         .setup(|app| {
             let state = app.state::<AppState>();
             state.front_apps.watch();
+            // The list is then ready for the first dictation. This opens no microphone.
+            std::thread::spawn(audio::devices::names);
             models::delete_parts(&state.store.models());
             let settings = state.settings.lock().clone();
+            // Here, not earlier: another GHZ Voice that runs has made this one quit.
+            leftovers::clear_once(&state.store, &settings, || {
+                #[cfg(target_os = "macos")]
+                if storage::test_folder().is_none() {
+                    std::thread::spawn(keys::forget_0_1);
+                }
+            });
             if settings.engine == settings::Engine::Local {
                 let model = state.store.models().join(&settings.model);
                 state.whisper.warm_up(model);
@@ -126,6 +140,11 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+            }
+            // A button that is a shortcut works again in the other apps.
+            #[cfg(target_os = "macos")]
+            if let WindowEvent::Focused(false) = event {
+                hotkey::pick(window.app_handle(), false);
             }
         })
         .build(tauri::generate_context!())

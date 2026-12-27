@@ -7,6 +7,7 @@ const NAMES = {
   up: "Up", down: "Down", left: "Left", right: "Right",
   minus: "-", equal: "=", bracketleft: "[", bracketright: "]", backslash: "\\",
   semicolon: ";", quote: "'", comma: ",", period: ".", slash: "/", backquote: "`",
+  mouse3: "Wheel button", mouse4: "Back side button", mouse5: "Front side button",
 };
 
 /// The keyboards of PCs have other names for these.
@@ -18,8 +19,11 @@ export const isLinux = /Linux/.test(globalThis.navigator?.userAgent ?? "");
 export const keyNames = (keys, linux = isLinux) =>
   keys.split("+").filter(Boolean).map((part) => {
     const key = part.trim().toLowerCase();
-    return (linux && PC[key]) || (NAMES[key] ?? key.toUpperCase());
+    return (linux && PC[key]) || (NAMES[key] ?? key.replace(/^mouse/, "Mouse button ").replace(/^[^ ]+$/, (name) => name.toUpperCase()));
   });
+
+/// "mouse5" is a button of the mouse.
+export const isMouse = (keys) => keys.startsWith("mouse");
 
 const CODES = {
   Space: "space", Enter: "enter", Tab: "tab", Backspace: "backspace",
@@ -52,13 +56,17 @@ export function timeLeft(bytes, { arrived, start, now }) {
   return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
 }
 
-/// `timestamp`: in seconds.
-export function when(timestamp, now = new Date()) {
+/// `timestamp`: in seconds. Share the formats within one list, so a new time zone still takes effect.
+export function when(timestamp, now = new Date(), formats = {}) {
   const date = new Date(timestamp * 1000);
-  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(date.getTime())) return `${date}, ${date}`;
+  formats.time ??= new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const time = formats.time.format(date);
   if (date.toDateString() === now.toDateString()) return `Today, ${time}`;
-  const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year })}, ${time}`;
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const key = sameYear ? "day" : "full";
+  formats[key] ??= new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: sameYear ? undefined : "numeric" });
+  return `${formats[key].format(date)}, ${time}`;
 }
 
 /// For a search: "Réunion" and "reunion" are the same, and so are "cœur" and "coeur".

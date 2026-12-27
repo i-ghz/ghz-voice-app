@@ -55,8 +55,11 @@ export function select(id, label, options, value, change) {
     type: "button", id, class: "select", role: "combobox",
     "aria-haspopup": "listbox", "aria-expanded": "false", "aria-controls": `${id}-list`, "aria-labelledby": `${id}-label ${id}`,
   }, options[current]?.[1] ?? "");
-  const items = options.map(([v, text], i) =>
-    h("li", { role: "option", id: `${id}-${i}`, "aria-selected": String(i === current), onclick: () => pick(i), onpointermove: () => point(i) }, text));
+  const items = options.map(([, text], i) =>
+    h("li", {
+      role: "option", id: `${id}-${i}`, "aria-selected": String(i === current),
+      onclick: () => pick(i), onpointermove: () => i !== at && point(i),
+    }, text));
   list.append(...items);
   let at = current;
   let typed = "";
@@ -120,12 +123,20 @@ export function select(id, label, options, value, change) {
   return h("div", { class: "field" }, h("span", { class: "label", id: `${id}-label` }, label), h("div", { class: "anchor" }, opener, list));
 }
 
-/// A shortcut, and a button to press another one. `change` receives "" to have none.
-export function shortcut(id, label, help, value, change, { fn = false } = {}) {
+/// A shortcut, and a button to press another one. `change` receives "" to have none. `pickMouse`
+/// says when a button of the mouse can be pressed too: `main.js` then sends "mouse-button".
+export function shortcut(id, label, help, value, change, { fn = false, pickMouse = null } = {}) {
   const shown = h("span", { class: "shortcut" }, value ? keys(value) : "None");
   const row = h("div", { class: "row" });
+  // Another window in front ends it.
+  const again = () => pickMouse(true);
   const stop = () => {
     row.removeEventListener("keydown", listen, true);
+    if (pickMouse) {
+      removeEventListener("mouse-button", click);
+      removeEventListener("focus", again);
+      pickMouse(false);
+    }
     draw();
     row.querySelector("button").focus();
     free(row);
@@ -136,7 +147,10 @@ export function shortcut(id, label, help, value, change, { fn = false } = {}) {
     event.stopPropagation();
     if (event.key === "Escape") return stop();
     const pressed = shortcutOf(event);
-    if (!pressed) return;
+    if (pressed) take(pressed);
+  };
+  const click = ({ detail }) => take(detail);
+  const take = (pressed) => {
     stop();
     if (pressed !== value) change(pressed);
   };
@@ -147,10 +161,15 @@ export function shortcut(id, label, help, value, change, { fn = false } = {}) {
       value && button("None", () => { stop(); change(""); }),
     ];
     row.replaceChildren(
-      h("p", { class: "grow", role: "status" }, "Press the new shortcut."),
+      h("p", { class: "grow", role: "status" }, pickMouse ? "Press the new shortcut, or a button of the mouse: the wheel, or one on the side." : "Press the new shortcut."),
       ...others.filter(Boolean),
       button("Cancel", stop));
     row.addEventListener("keydown", listen, true);
+    if (pickMouse) {
+      addEventListener("mouse-button", click);
+      addEventListener("focus", again);
+      pickMouse(true);
+    }
     row.querySelector("button:last-child").focus();
   };
   const draw = () => row.replaceChildren(

@@ -8,6 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 
+/// A folder named when the app was built: a test version does not touch the data of the other one.
+/// See docs/BENCH.md.
+pub fn test_folder() -> Option<&'static str> {
+    option_env!("GHZ_VOICE_FOLDER").filter(|name| !name.is_empty())
+}
+
 /// The data folder. The tests give a temporary one, so they never read or write the real one.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -22,11 +28,7 @@ impl Store {
     /// `~/Library/Application Support/ghz-voice`, or `~/.local/share/ghz-voice` on Linux.
     pub fn of_this_user() -> Self {
         let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
-        // A folder named when the app was built: a test version does not touch the data of the
-        // other one. See docs/BENCH.md.
-        let folder = option_env!("GHZ_VOICE_FOLDER")
-            .filter(|name| !name.is_empty())
-            .unwrap_or("ghz-voice");
+        let folder = test_folder().unwrap_or("ghz-voice");
         if cfg!(target_os = "linux") {
             let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
             let data = data.filter(|dir| dir.is_absolute());

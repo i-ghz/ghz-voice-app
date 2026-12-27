@@ -27,6 +27,30 @@ pub fn accessibility(_ask: bool) -> bool {
     true
 }
 
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[allow(dead_code)] // the window knows the three
+pub enum Control {
+    Granted,
+    SomeApps,
+    Refused,
+}
+
+pub fn control() -> Control {
+    Control::Granted
+}
+
+pub fn control_page() -> &'static str {
+    "Accessibility"
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnUse {}
+
+pub fn fn_use() -> Option<FnUse> {
+    None
+}
+
 /// The fn key cannot be seen.
 pub fn input_monitoring() -> bool {
     false
@@ -47,6 +71,7 @@ pub enum Page {
     Microphone,
     Accessibility,
     InputMonitoring,
+    Keyboard,
 }
 
 pub fn open_settings(_page: Page) {}

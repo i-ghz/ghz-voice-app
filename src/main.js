@@ -16,6 +16,12 @@ const state = {
   models: [],
   /// The model that is being downloaded: { file, arrived, start, now }, for `timeLeft`.
   download: null,
+  /// Why the last download has no model at its end.
+  downloadProblem: "",
+  /// The permissions that were asked for since the app is open: { "input-monitoring": true }.
+  asked: {},
+  /// The last message of the app: { text, at }. The bar shows it for a few seconds only.
+  message: null,
   phase: "idle",
   history: [],
   search: "",
@@ -68,6 +74,7 @@ let pointerIsDown = false;
 /// Draws the page if something changed. It waits while a control is busy, and between the two
 /// halves of a click: a button that is replaced in the middle would never be clicked.
 function draw({ always = false } = {}) {
+  if (!state.setup) return; // the app did not answer yet
   const now = JSON.stringify(state);
   if (pointerIsDown || page.querySelector("[data-busy]")) return;
   if (now === drawn && !always) return;
@@ -88,8 +95,12 @@ function go(name) {
 
 /// Asks again for what can change outside this window: permissions, models, microphones.
 async function refresh() {
-  [state.setup, state.models] = await Promise.all([backend.getSetup(), backend.listModels()]);
-  await PAGES[state.page].load?.(app);
+  try {
+    [state.setup, state.models] = await Promise.all([backend.getSetup(), backend.listModels()]);
+    await PAGES[state.page].load?.(app);
+  } catch (problem) {
+    notice(String(problem));
+  }
   draw();
 }
 
@@ -104,6 +115,7 @@ function notice(text) {
 
 on("phase", (phase) => {
   state.phase = phase;
+  if (phase === "listening") state.message = null;
   draw();
 });
 on("dictation", (entry) => {
@@ -112,20 +124,26 @@ on("dictation", (entry) => {
 });
 on("notice", async (text) => {
   notice(text);
+  state.message = { text, at: Math.floor(Date.now() / 1000) };
+  draw();
   // The bar has a button that opens this window: have the steps ready, but never move the page of
   // a person who is using it.
   if (document.hasFocus()) return;
   await refresh();
   if (!isReady(state.setup, state.settings) && !document.hasFocus()) go("dictations");
 });
+// The settings can be waiting for it: see `shortcut` in controls.js.
+on("mouse-button", (detail) => dispatchEvent(new CustomEvent("mouse-button", { detail })));
 on("download", async ({ file, arrived, done, problem }) => {
   if (!done && !problem) {
     const now = Date.now();
     const start = state.download?.file === file ? state.download.start : { arrived, at: now };
     state.download = { file, arrived, start, now };
+    state.downloadProblem = "";
     return draw();
   }
   state.download = null;
+  state.downloadProblem = problem ?? "";
   if (problem) notice(problem);
   const { model, engine } = state.settings;
   const missing = !state.models.some((m) => m.file === model && m.installed);

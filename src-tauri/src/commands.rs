@@ -17,7 +17,7 @@ use crate::dictation::By;
 use crate::failure::Failure;
 use crate::history::Entry;
 use crate::log::note;
-use crate::permissions::{self, Microphone, Page};
+use crate::permissions::{self, Control, FnUse, Microphone, Page};
 use crate::service::{self, check_url};
 use crate::settings::{Engine, Settings};
 use crate::state::AppState;
@@ -63,20 +63,37 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> Answer<Setting
         let old = state.settings.lock().clone();
         let shortcuts =
             |s: &Settings| [&s.toggle_key, &s.hold_key, &s.again_key].map(String::clone);
-        if shortcuts(&new) != shortcuts(&old) {
-            if let Err(problem) = hotkey::apply(&app, &new) {
-                let _ = hotkey::apply(&app, &old);
-                return Err(problem);
+        let new_shortcuts = shortcuts(&new) != shortcuts(&old);
+        let new_login = new.open_at_login != old.open_at_login;
+        let login = |open| login::set(&app.config().identifier, open);
+        let saved = (|| {
+            if new_shortcuts {
+                hotkey::apply(&app, &new)?;
             }
+            if new_login {
+                or_say(
+                    login(new.open_at_login),
+                    "Could not change what opens at login. Check that GHZ Voice is in your Applications folder.",
+                )?;
+            }
+            or_say(
+                new.save(&state.store),
+                "Could not save the settings. Check that the disk is not full.",
+            )
+        })();
+        if let Err(problem) = saved {
+            // The settings are still the old ones: so must be the rest.
+            if new_shortcuts {
+                let _ = hotkey::apply(&app, &old);
+            }
+            if new_login {
+                let _ = login(old.open_at_login);
+            }
+            return Err(problem);
+        }
+        if new_shortcuts {
             *state.shortcut_problem.lock() = None;
         }
-        if new.open_at_login != old.open_at_login {
-            or_say(
-                login::set(&app.config().identifier, new.open_at_login),
-                "Could not change what opens at login.",
-            )?;
-        }
-        or_say(new.save(&state.store), "Could not save the settings.")?;
         *state.settings.lock() = new.clone();
         if new.model != old.model || new.engine != old.engine {
             state.whisper.unload();
@@ -87,17 +104,35 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> Answer<Setting
     .await?
 }
 
+/// The settings wait for a button of the mouse, or stop waiting. The `mouse-button` events tell it.
+#[tauri::command]
+pub fn pick_mouse_button(_app: AppHandle, _on: bool) {
+    #[cfg(target_os = "macos")]
+    hotkey::pick(&_app, _on);
+}
+
 // --- What the app needs before a first dictation
 
 #[derive(Serialize)]
 pub struct Setup {
     microphone: Microphone,
-    accessibility: bool,
+    /// To press Command V in the other apps.
+    control: Control,
+    /// How this macOS names the page of that permission.
+    control_page: &'static str,
     /// The fn key is seen, or the settings do not use it.
     fn_key: bool,
+    /// The buttons of the mouse are seen, or the settings do not use them.
+    mouse: bool,
     /// There is a model, or a key, for the chosen engine.
     speech: bool,
     shortcut_problem: Option<String>,
+    settings_problem: Option<&'static str>,
+    /// What macOS does with fn, when the settings use this key.
+    fn_use: Option<FnUse>,
+    /// The app runs from its disk image, or from the copy that macOS makes of a download.
+    misplaced: bool,
+    version: &'static str,
 }
 
 #[tauri::command]
@@ -105,23 +140,44 @@ pub async fn get_setup(app: AppHandle) -> Answer<Setup> {
     away(move || {
         let state = app.state::<AppState>();
         let settings = state.settings.lock().clone();
-        hotkey::watch_fn(&app, &settings); // the permission can be new
+        hotkey::watch(&app, &settings); // a permission can be new
         let shortcut_problem = state.shortcut_problem.lock().clone();
+        let settings_problem = *state.settings_problem.lock();
         Setup {
             microphone: permissions::microphone(),
-            accessibility: permissions::accessibility(false),
+            control: permissions::control(),
+            control_page: permissions::control_page(),
             fn_key: settings.hold_key != hotkey::FN || state.fn_key.lock().is_some(),
+            mouse: !hotkey::uses_mouse(&settings) || state.mouse.lock().is_some(),
+            fn_use: permissions::fn_use().filter(|_| settings.hold_key == hotkey::FN),
             speech: match settings.engine {
                 Engine::Local => state.store.models().join(&settings.model).exists(),
                 Engine::Cloud => service::is_ready(&settings.cloud.url, state.keys.as_ref()),
             },
             shortcut_problem,
+            settings_problem,
+            misplaced: login::is_misplaced(),
+            version: env!("CARGO_PKG_VERSION"),
         }
     })
     .await
 }
 
+/// The person has read what happened to the settings.
+#[tauri::command]
+pub fn close_settings_problem(state: State<AppState>) {
+    *state.settings_problem.lock() = None;
+}
+
+/// Quits and opens again: macOS can wait for that to give the fn key.
+#[tauri::command]
+pub fn restart(app: AppHandle) {
+    app.request_restart();
+}
+
 /// Asks macOS. After a refusal it does not ask any more: then this opens its settings.
+/// Since macOS 27.3 it never asks for `Accessibility`, and the question puts the app in the list
+/// that its settings suggest.
 #[tauri::command]
 pub async fn ask_permission(page: Page) -> Answer<()> {
     away(move || match page {
@@ -138,7 +194,7 @@ pub async fn ask_permission(page: Page) -> Answer<()> {
                 permissions::open_settings(page);
             }
         }
-        Page::Microphone => permissions::open_settings(page),
+        Page::Microphone | Page::Keyboard => permissions::open_settings(page),
     })
     .await
 }

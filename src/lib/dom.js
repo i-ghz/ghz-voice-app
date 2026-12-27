@@ -18,19 +18,31 @@ export function h(tag, options = {}, ...children) {
 export function redraw(parent, ...children) {
   const active = document.activeElement;
   const was = active !== parent && parent.contains(active) ? active : null;
-  const path = was && pathTo(parent, was);
+  const path = was && !was.id && pathTo(parent, was);
   const { value, selectionStart, selectionEnd } = was ?? {};
   const scroll = document.scrollingElement.scrollTop;
   parent.replaceChildren(...children.flat().filter(Boolean));
   document.scrollingElement.scrollTop = scroll;
   if (!was) return;
   const now = was.id ? document.getElementById(was.id) : path.reduce((at, i) => at?.children[i], parent);
-  if (now?.tagName !== was.tagName) return;
+  if (now?.tagName !== was.tagName) return nearest(parent, path ?? [])?.focus({ preventScroll: true });
   now.focus({ preventScroll: true });
   if (isText(now)) {
     now.value = value;
     now.setSelectionRange(selectionStart, selectionEnd);
   }
+}
+
+/// The control to go on from when the one that had the keyboard is gone, a step that is done for
+/// example: the first one of the smallest group that is still there.
+function nearest(parent, path) {
+  const groups = [parent];
+  for (const i of path) {
+    const next = groups[0].children[i];
+    if (!next) break;
+    groups.unshift(next);
+  }
+  return groups.map((group) => group.querySelector("button:enabled, input:enabled")).find(Boolean);
 }
 
 /// The place of an element, from child to child.
@@ -50,10 +62,11 @@ export function bars() {
   return h("span", { class: "bars", "aria-hidden": "true" }, ...Array.from({ length: 5 }, () => h("i")));
 }
 
-/// `level`: from 0 to 1.
-export function setLevel(element, level) {
-  const shape = [0.45, 0.75, 1, 0.65, 0.4];
-  element.querySelectorAll(".bars i").forEach((bar, i) => {
+const shape = [0.45, 0.75, 1, 0.65, 0.4];
+
+/// `each`: the five bars. `level`: from 0 to 1.
+export function setLevel(each, level) {
+  each.forEach((bar, i) => {
     bar.style.transform = `scaleY(${Math.max(0.16, Math.min(1, level * shape[i] * 1.2))})`;
   });
 }

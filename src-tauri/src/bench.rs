@@ -1,41 +1,51 @@
 //! How long each step of a dictation takes, on sound files: see docs/BENCH.md.
 //!
 //! It calls the functions of the app in the order of `audio/recorder.rs` and `dictation.rs`. It
-//! asks the network for nothing, and prints times and a number of words, never the text. The
+//! asks the network for nothing, and prints times and numbers of words, never the text. The
 //! microphone and the paste are not here: the log of the app has the times of real dictations.
+//!
+//! When `mine.txt` is next to `mine.wav`, it holds the right text, and the wrong words are counted:
+//! a change that is faster and loses a word is not good.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::audio::{analysis, convert};
+use crate::audio::convert;
+use crate::audio::recorder::Sound;
 use crate::cleanup::{self, ollama, Reach};
 use crate::keys::Keychain;
 use crate::service::Clients;
 use crate::settings::{Cleanup, Settings};
 use crate::storage::Store;
-use crate::text::silence::said_nothing;
 use crate::text::words::words;
-use crate::transcription::local::{self, Whisper};
+use crate::transcription::ahead::{self, Ahead, Ready};
+use crate::transcription::local::Whisper;
 
 const USAGE: &str =
     "bench [--model file.bin] [--language auto|fr|en] [--rounds 5] [--json out.json] file.wav...
 The sounds: one channel, 16 bits, any rate.";
 
 /// In the order in which `measure` takes them.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     "read the file",
     "convert the rate",
     "cut the silence",
     "load the model",
     "words, cold model",
     "words, warm model",
+    "words, as the app",
     "clean the text",
 ];
-/// The app loads the model while the person talks. Cold is the worst case: nothing was ready.
-const COLD: [usize; 5] = [1, 2, 3, 4, 6];
-const WARM: [usize; 4] = [1, 2, 5, 6];
+/// The app loads the model and starts to read while the person talks. Cold is the worst case:
+/// nothing was ready.
+const COLD: [usize; 5] = [1, 2, 3, 4, 7];
+const APP: [usize; 2] = [6, 7];
+/// The recorder gives what it heard this often.
+const TICK: Duration = Duration::from_millis(250);
 
 struct Options {
     model: PathBuf,
@@ -48,13 +58,15 @@ struct Options {
 struct Round {
     seconds: f64,
     words: usize,
+    /// `None`: nobody wrote the right text.
+    wrong: Option<usize>,
     /// Milliseconds, one for each of `STEPS`.
     times: Vec<f64>,
 }
 
 pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let options = options(arguments)?;
-    let whisper = Whisper::default();
+    let whisper = Arc::new(Whisper::default());
     let mut files = Vec::new();
     for file in &options.files {
         let mut rounds = Vec::new();
@@ -107,7 +119,7 @@ fn options(mut arguments: impl Iterator<Item = String>) -> Result<Options, Strin
     Ok(options)
 }
 
-fn measure(whisper: &Whisper, options: &Options, file: &Path) -> Result<Round, String> {
+fn measure(whisper: &Arc<Whisper>, options: &Options, file: &Path) -> Result<Round, String> {
     let settings = Settings {
         cleanup: Cleanup::Basic, // the simple rules ask nobody
         ..Settings::default()
@@ -123,37 +135,71 @@ fn measure(whisper: &Whisper, options: &Options, file: &Path) -> Result<Round, S
 
     let (samples, rate) = timed(&mut times, || read(file))?;
     let seconds = samples.len() as f64 / f64::from(rate);
-    let samples = timed(&mut times, || convert::resample(samples, rate))
+    let all = timed(&mut times, || convert::resample(&samples, rate))
         .map_err(|error| error.to_string())?;
-    let (samples, voiced_ms) = timed(&mut times, || {
-        let activity = analysis::analyze_voice_activity(&samples, convert::RATE);
-        let voice = analysis::trim_to_voice(&samples, &activity);
-        let voice = analysis::normalize_for_stt(&voice, &activity);
-        (voice, activity.voiced_ms)
-    });
+    let sound = timed(&mut times, || Sound::of(&all)).ok_or("no voice")?;
 
     whisper.unload();
     let model = timed(&mut times, || whisper.load(&options.model)).map_err(|f| f.logged)?;
-    timed(&mut times, || {
-        local::transcribe(&model, &samples, language, "")
+    for _ in ["cold", "warm"] {
+        timed(&mut times, || {
+            ahead::complete(&model, Ready::default(), Some(&sound), language, "")
+        })
+        .map_err(|f| f.logged)?;
+    }
+
+    // The person talks: a part of the work is done meanwhile. The time where nothing happens is
+    // skipped.
+    let chosen = language.map(str::to_owned);
+    let mut ahead = Ahead::start(
+        whisper.clone(),
+        options.model.clone(),
+        chosen,
+        String::new(),
+    );
+    let tick = convert::RATE as usize / 1000 * TICK.as_millis() as usize;
+    for heard in (tick..all.len()).step_by(tick) {
+        ahead.hear(&all[..heard], true);
+        let given = Instant::now();
+        while !ahead.is_idle() && given.elapsed() < TICK {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let (heard, _) = timed(&mut times, || {
+        let ready = ahead.finish();
+        let rest = Sound::of(&all[ready.samples..]);
+        ahead::complete(&model, ready, rest.as_ref(), language, "")
     })
     .map_err(|f| f.logged)?;
-    let heard = timed(&mut times, || {
-        local::transcribe(&model, &samples, language, "")
-    })
-    .map_err(|f| f.logged)?;
-    if said_nothing(&heard.text, voiced_ms) {
+    if heard.text.is_empty() {
         return Err("no words were heard".into());
     }
     let (text, _) = timed(&mut times, || {
         let language = heard.language.as_deref();
         cleanup::clean(&reach, &settings, &heard.text, language, None)
     });
+    let right = std::fs::read_to_string(file.with_extension("txt")).ok();
     Ok(Round {
         seconds,
         words: words(&text).len(),
+        wrong: right.map(|right| wrong(&words(&right), &words(&text))),
         times,
     })
+}
+
+/// How many words to add, to take away or to change, from one text to the other.
+fn wrong(right: &[String], written: &[String]) -> usize {
+    let mut line: Vec<usize> = (0..=written.len()).collect();
+    for (at, word) in right.iter().enumerate() {
+        let mut corner = line[0];
+        line[0] = at + 1;
+        for (i, other) in written.iter().enumerate() {
+            let changed = corner + usize::from(word != other);
+            corner = line[i + 1];
+            line[i + 1] = changed.min(corner + 1).min(line[i] + 1);
+        }
+    }
+    line[written.len()]
 }
 
 /// Adds the milliseconds that `work` took.
@@ -204,11 +250,12 @@ fn summary(file: &str, rounds: &[Round]) -> Value {
         .map(|(at, name)| step(name, sum(&[at])))
         .collect();
     steps.push(step("TOTAL, cold model", sum(&COLD)));
-    steps.push(step("TOTAL, warm model", sum(&WARM)));
+    steps.push(step("TOTAL, as the app", sum(&APP)));
     json!({
         "file": file,
         "seconds": rounds[0].seconds,
         "words": rounds[0].words,
+        "wrong": rounds.iter().filter_map(|round| round.wrong).max(),
         "steps": steps,
     })
 }
@@ -228,7 +275,11 @@ fn print(result: &Value) {
     let number = |value: &Value| value.as_f64().unwrap_or_default();
     let file = result["file"].as_str().unwrap_or_default();
     let seconds = number(&result["seconds"]);
-    println!("\n{file}: {seconds:.1} s, {} words", result["words"]);
+    let wrong = match &result["wrong"] {
+        Value::Null => String::new(),
+        wrong => format!(", {wrong} wrong"),
+    };
+    println!("\n{file}: {seconds:.1} s, {} words{wrong}", result["words"]);
     println!("{:<20}{:>12}{:>12}", "", "median ms", "worst ms");
     for step in result["steps"].as_array().into_iter().flatten() {
         let name = step["step"].as_str().unwrap_or_default();
@@ -248,7 +299,8 @@ mod tests {
         let round = |load: f64| Round {
             seconds: 3.0,
             words: 8,
-            times: vec![1.0, 2.0, 3.0, load, 50.0, 40.0, 5.0],
+            wrong: None,
+            times: vec![1.0, 2.0, 3.0, load, 50.0, 40.0, 20.0, 5.0],
         };
         let result = summary("a.wav", &[round(100.0), round(900.0), round(200.0)]);
         let step = |at: usize| {
@@ -256,8 +308,20 @@ mod tests {
             (step["median_ms"].as_f64(), step["worst_ms"].as_f64())
         };
         assert_eq!(step(3), (Some(200.0), Some(900.0)));
-        assert_eq!(step(7), (Some(260.0), Some(960.0)));
-        assert_eq!(step(8), (Some(50.0), Some(50.0)));
+        assert_eq!(step(8), (Some(260.0), Some(960.0)));
+        assert_eq!(step(9), (Some(25.0), Some(25.0)));
+    }
+
+    #[test]
+    fn the_wrong_words_are_counted() {
+        let count = |right: &str, written: &str| wrong(&words(right), &words(written));
+        assert_eq!(
+            count("See you tomorrow. Thanks.", "see you tomorrow thanks"),
+            0
+        );
+        assert_eq!(count("See you tomorrow. Thanks.", "See you tomorrow."), 1);
+        assert_eq!(count("one two three", "one or two tree"), 2);
+        assert_eq!(count("", "you"), 1);
     }
 
     #[test]

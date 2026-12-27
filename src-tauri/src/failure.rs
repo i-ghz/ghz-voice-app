@@ -15,3 +15,15 @@ impl Failure {
         }
     }
 }
+
+/// Shift, Control or Option stayed down: nothing was pasted, and the clipboard is as it was.
+#[derive(Debug)]
+pub struct KeysDown;
+
+impl std::fmt::Display for KeysDown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Shift, Control or Option stayed down")
+    }
+}
+
+impl std::error::Error for KeysDown {}

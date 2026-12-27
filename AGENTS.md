@@ -9,7 +9,7 @@ A dictation app for the Mac. Hold a key, talk, and the text is written at the cu
 Start with `src-tauri/src/dictation.rs`. The function `run` follows one dictation from the key to the text, and calls every other part:
 
 ```
-the key         hotkey/          fn, or a shortcut
+the key         hotkey/          fn, a shortcut, or a button of the mouse
 the microphone  audio/           opens it, records, keeps the voice
 the words       transcription/   Whisper here, or service.rs with a key
 the text        cleanup/         phrases, dictionary, hesitations, a text model if chosen
@@ -34,9 +34,11 @@ the memory      history.rs       the last 200
 | The options of Whisper | `transcription/local.rs` |
 | Which microphone is used | `audio/devices.rs` to order them, `audio/recorder.rs` to keep the best |
 | When a recording stops by itself | the constants of `audio/recorder.rs` |
-| Hold, tap and double tap | `hotkey/hands_free.rs` |
+| Hold, tap and double tap, a click of the mouse | `hotkey/hands_free.rs` |
 | "Write the last dictation again", the space between two dictations | `last.rs` |
 | The menu | `tray.rs` |
+| What a permission is called, and if it is there | `permissions.rs` |
+| The steps before a first dictation, and what they say | `src/pages/dictations.js`, from `get_setup` in `commands.rs` |
 | What a window can ask | `commands.rs`, `lib.rs`, `src/lib/backend.js`, `tests/mock.js` |
 
 Paths without a folder are in `src-tauri/src/`.
@@ -75,12 +77,12 @@ WHISPER_MODEL=/path/to/ggml-base.bin WHISPER_WAV=/tmp/hello.wav \
 2. Nothing that was said is sent unless the settings name a service, and Ollama is only asked for a model that is on this Mac. `service.rs`, `cleanup/ollama.rs` and `transcription/models.rs` are the only files that use the network, and the security rules of `tauri.conf.json` keep the windows from using it.
 3. A key lives in the keychain under the address it was given for (`keys.rs`). It never goes in a file, a log, an error or a window. A request that carries a key, a sound or a text follows no redirection, and one to this Mac goes through no proxy. Only the download of a model follows them, over https.
 4. `log::note` receives what happened and a number. It never receives a dictated word, a written text, a key, an answer of a service or the name of an app. That is why `Failure` has two texts: `shown` for the person, `logged` for the file.
-5. The person's words are never lost. When the microphone goes away or the disk is full, what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard. The exception is a password field: what is dictated there is not in the history.
+5. The person's words are never lost. When the microphone goes away, another one goes on after it, and without one what was heard until then is written. When a model fails or answers something else, the simple rules are used on what was heard. When a paste fails, or when the app of the person does not come back in front, the text is in the clipboard, or only in the history when Shift, Control or Option stayed down and nothing was pasted. The exception is a password field: what is dictated there is not in the history, so it is in the clipboard.
 6. The clipboard comes back as it was, in every format, unless something else was copied in the meantime or macOS does not let the app read it.
 7. Nothing asks macOS for a permission without a click, or a dictation for the microphone.
-8. The fn watcher reads the modifier keys and nothing else.
+8. The fn watcher reads the modifier keys and nothing else. It may ask macOS when a key was last pressed, never which one. The mouse watcher runs only when a button is a shortcut, and never asks for the left button, the right one or where the mouse is.
 9. A dictation ends in every case, also after a bug: `End` in `dictation.rs` frees the place for the next one, and `Capture` closes its microphone when it is dropped.
-10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten.
+10. A file is written in one step (`storage::write_atomic`), and a file that cannot be read is set aside, never overwritten. The person is told when it held their settings.
 11. In a window, a text goes in with `h()`, as text. No `innerHTML`.
 12. Every control is ours, and works with the keyboard and a screen reader: `src/lib/controls.js`. No bare `<select>`, no `confirm()`.
 13. One theme: black, with white blocks. A state is a word, never only a colour.
@@ -98,22 +100,28 @@ src-tauri/
     commands.rs           what the windows can ask
     events.rs             what the windows are told
     settings.rs           the settings, their limits, and how the ones of 0.1 are read
+    leftovers.rs          what 0.1 left on the Mac, taken away once
     history.rs            the last dictations
-    login.rs              what opens the app at login
+    login.rs              what opens the app at login, and if the app is at its place
     last.rs               the last text, in memory: to write it again
     storage.rs  log.rs    the data folder and how a file is written; the log
+    clock.rs              if the Mac slept
     failure.rs            a problem, for the person and for the log
     keys.rs               the keychain, and one in memory for the tests
     service.rs            speech and text with an OpenAI-compatible address
     paste.rs              the clipboard, Command V, and the clipboard back
     front_app.rs          the app the person writes in
-    permissions.rs        microphone, Accessibility, Input Monitoring, and if a password is being typed
+    permissions.rs        microphone, the control of other apps, Input Monitoring, what macOS does with fn,
+                          and if a password is being typed
     windows.rs  tray.rs   the two windows; the menu
-    hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, held.rs a release that macOS did not tell,
-                          hands_free.rs what a press means
-    audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound on disk,
+    hotkey/               mod.rs the shortcuts, fn_key.rs the fn key, mouse.rs the buttons of the mouse,
+                          watcher.rs the thread of these two, held.rs a release that macOS did not tell,
+                          hands_free.rs what a press means, guard.rs watches them again after a sleep or a permission,
+                          places.rs the keys and the shortcuts of macOS, session.rs the lock screen
+    audio/                devices.rs which microphones, capture.rs one microphone, archive.rs its sound in memory,
                           recorder.rs the whole recording, analysis.rs where the voice is, convert.rs rate and WAV
-    transcription/        local.rs Whisper, models.rs the list and the downloads
+    transcription/        local.rs Whisper, ahead.rs what it does while the person still talks,
+                          models.rs the list and the downloads
     cleanup/              mod.rs the order of things, basic.rs the rules, repair.rs what the person took back,
                           spoken.rs the signs and the lines that are said,
                           cases.json the dictations of the tests, prompt.rs and guard.rs around a text model, ollama.rs
@@ -140,9 +148,19 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - `reqwest::blocking` stops the program when it is used in an `async` function. `away` avoids that too.
 - Whisper takes ten to twenty seconds the first time it runs on a Mac, because macOS prepares its Metal code. `get_ready` does it after a download. Later starts are quick.
 - The model is loaded when the app starts and when a recording starts, and goes away after two minutes without one: `Whisper` in `local.rs`. The state of whisper.cpp is kept with it between two dictations.
+- Finding the language takes Whisper as long as reading thirty seconds of sound, and the time after the key was mostly that. `ahead.rs` does it while the person talks.
+- Do not shorten what Whisper reads with `audio_ctx`. It is three to four times faster, and it was tried: it repeats sentences, invents some on a short word, and translates.
+- `lto` stays off in `Cargo.toml`. With it, `npm run build` ends with "Undefined symbols: ___isPlatformVersionAtLeast", and `npm run check` does not see it: [Rust 164915](https://github.com/rust-lang/rust/issues/164915).
+- whisper.cpp stops the whole program on some errors, and Rust cannot catch it. That is why `open` in `local.rs` looks at the size of a model first, and why `GGML_METAL_NO_RESIDENCY` is set: without it, the app would stop with an error each time it quits with a model loaded.
+- A USB audio interface takes half a second to wake up, and opening three microphones one after the other took more than a second. `Recorder::open` opens them together and listens with the first one. The others join it, each with what the best one heard before: `Archive::goes_after`.
+- A side button of the mouse goes to the settings through `pick` in `mouse.rs`, because WebKit does not tell one from the other. An event tap that keeps a click for itself holds back the mouse while its callback runs: nothing slow there.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
-- macOS turns the fn watcher off after a sleep. The callback turns it on again.
+- The permission to paste is "Accessibility" until macOS 26, "Device Control and Data Access" in 27.0 to 27.2, and "System & App Protection Override" since 27.3. One link opens all three. Since 27.3, macOS shows no question, and `AXIsProcessTrusted` says yes as soon as one app was chosen: `accessibility` asks about all the apps.
+- macOS turns the fn watcher off after a sleep. The callback turns it on again, and `guard.rs` starts a new one, because macOS can also say nothing. Do not ask `CGEventTapIsEnabled` in a loop: in another app, that stopped the whole Mac after some days ([Handy 1827](https://github.com/cjpais/Handy/issues/1827)).
+- macOS accepts a shortcut that it keeps for itself, like Command Space, and never tells that it was pressed. `places.rs` reads its list.
+- An event of the modifier keys can come from a program. Only the fn key itself says where fn is: `Held::after`.
+- In a terminal, a new line can run a command. `clean` takes away the ones that a model or a service wrote, before it writes the phrases of the person.
 - A click on the bar brings GHZ Voice in front. `By::Click` makes the text go to the app that was there before.
 - WebKit does not give the keyboard to a button that is clicked. Call `focus()` when it matters.
 - In `src/main.js`, `draw` waits while a list is open (`data-busy`) and between the two halves of a click.

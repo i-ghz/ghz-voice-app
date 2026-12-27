@@ -1,7 +1,6 @@
 //! One microphone, open. The callback of macOS does as little as it can: it turns the sound into
-//! one channel and leaves it in a small buffer. The recorder empties this buffer in a file.
+//! one channel and leaves it in a small buffer. The recorder empties this buffer in the archive.
 
-use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +20,11 @@ const MOST_WAITING: usize = 192_000 * 2;
 /// An open microphone gives samples all the time, also in a silent room. A Bluetooth one can take
 /// two seconds to start.
 const NOTHING_COMES: Duration = Duration::from_secs(5);
+/// The same, once it started.
+const NOTHING_MORE: Duration = Duration::from_secs(1);
+
+/// How long samples are counted to know at which rate they really come.
+const PACE: Duration = Duration::from_secs(2);
 
 /// The loudness of now, shared with the callbacks without a lock.
 #[derive(Clone, Default)]
@@ -106,20 +110,49 @@ fn one_channel<S: Copy>(data: &[S], channels: usize, convert: fn(S) -> f32, mono
     mono.extend(samples.map(|s| convert(*s)));
 }
 
+/// Another app can change the rate of a microphone while it is open. The voice would then be read
+/// too fast or too slowly, and nothing says so: the samples are counted.
+struct Pace {
+    since: Instant,
+    samples: usize,
+}
+
+impl Pace {
+    fn is_wrong(&mut self, now: Instant, came: usize, rate: u32) -> bool {
+        self.samples += came;
+        let lasted = now.duration_since(self.since);
+        if lasted < PACE {
+            return false;
+        }
+        let part = self.samples as f32 / (lasted.as_secs_f32() * rate as f32);
+        (self.since, self.samples) = (now, 0);
+        // 44,100 for 48,000 changes little, and a busy Mac can be late.
+        !(0.7..1.4).contains(&part)
+    }
+}
+
+/// A stream that can go from the thread that opens it to the one that listens. cpal 0.15 forbids
+/// it on every system because of Android; its later versions allow it on macOS and Linux.
+struct Stream(cpal::Stream);
+
+unsafe impl Send for Stream {}
+
 pub struct Capture {
-    pub rate: u32,
+    rate: u32,
     pub archive: Archive,
     /// Why it stopped by itself, for the person. What it heard before is kept.
     pub problem: Option<&'static str>,
     inbox: Arc<Inbox>,
-    stream: Option<cpal::Stream>,
+    stream: Option<Stream>,
     /// When samples came for the last time.
     fed_at: Instant,
+    /// From the first samples.
+    pace: Option<Pace>,
 }
 
 impl Capture {
-    /// Opens the microphone and starts to listen.
-    pub fn open(candidate: Candidate, level: &Level) -> Result<Self> {
+    /// Opens the microphone and starts to listen. An interface in USB takes half a second to wake up.
+    pub fn open(candidate: &Candidate, level: &Level) -> Result<Self> {
         let device = &candidate.device;
         let config = device.default_input_config()?;
         let rate = config.sample_rate().0;
@@ -148,38 +181,52 @@ impl Capture {
             archive,
             problem: None,
             inbox,
-            stream: Some(stream),
+            stream: Some(Stream(stream)),
             fed_at: Instant::now(),
+            pace: None,
         };
-        if let Some(Err(error)) = capture.stream.as_ref().map(StreamTrait::play) {
+        if let Some(Err(error)) = capture.stream.as_ref().map(|stream| stream.0.play()) {
             capture.close();
             return Err(error.into());
         }
         Ok(capture)
     }
 
-    /// Moves what was heard since the last time to the file. A microphone that cannot go on,
-    /// because it was unplugged or because the disk is full, is closed here.
+    /// Moves what was heard since the last time to the archive. A microphone that cannot go on,
+    /// for example because it was unplugged, is closed here.
     pub fn save(&mut self) {
         if self.problem.is_some() {
             return;
         }
-        let waiting = std::mem::take(&mut *self.inbox.waiting.lock());
+        let mut waiting = std::mem::take(&mut *self.inbox.waiting.lock());
+        let now = Instant::now();
+        let mut is_wrong = false;
         if !waiting.is_empty() {
-            self.fed_at = Instant::now();
+            self.fed_at = now;
+            match &mut self.pace {
+                Some(pace) => is_wrong = pace.is_wrong(now, waiting.len(), self.rate),
+                None => {
+                    self.pace = Some(Pace {
+                        since: now,
+                        samples: 0,
+                    });
+                }
+            }
         }
-        self.problem = if let Err(error) = self.archive.append(&waiting) {
+        let patience = if self.pace.is_some() {
+            NOTHING_MORE
+        } else {
+            NOTHING_COMES
+        };
+        self.problem = if let Err(error) = self.archive.append(&mut waiting) {
             crate::log::note(format!("recording: {error}"));
-            let kind = error.downcast_ref().map(std::io::Error::kind);
-            Some(if kind == Some(ErrorKind::StorageFull) {
-                "The disk is full."
-            } else {
-                "The recording could not be written on the disk."
-            })
+            Some("The sound could not be read.")
         } else if self.inbox.overflowed.load(Ordering::Acquire) {
             Some("The Mac was too busy to record.")
-        } else if self.inbox.gone.load(Ordering::Acquire) || self.fed_at.elapsed() > NOTHING_COMES {
+        } else if self.inbox.gone.load(Ordering::Acquire) || self.fed_at.elapsed() > patience {
             Some("The microphone stopped.")
+        } else if is_wrong {
+            Some("The microphone changed its rate.")
         } else {
             None
         };
@@ -193,7 +240,7 @@ impl Capture {
     pub fn close(&mut self) {
         self.inbox.open.store(false, Ordering::Release);
         if let Some(stream) = self.stream.take() {
-            let _ = stream.pause();
+            let _ = stream.0.pause();
         }
     }
 }
@@ -242,7 +289,18 @@ impl Capture {
             inbox: Arc::new(inbox),
             stream: None,
             fed_at: Instant::now(),
+            pace: None,
         }
+    }
+
+    /// The same, and it can be told more from another thread.
+    pub fn pretend_more(samples: &[f32]) -> (Self, impl Fn(&[f32]) + Send) {
+        let capture = Self::pretend(16_000, samples);
+        let inbox = capture.inbox.clone();
+        let hear = move |samples: &[f32]| {
+            inbox.receive(samples, 1, |s| s, &Level::default(), &mut Vec::new())
+        };
+        (capture, hear)
     }
 
     pub fn unplug(&self) {
@@ -292,12 +350,29 @@ mod tests {
         let mut mute = Capture::pretend(16_000, &[0.5; 800]);
         mute.save();
         assert_eq!(mute.problem, None);
-        mute.fed_at = Instant::now().checked_sub(NOTHING_COMES * 2).unwrap();
+        mute.fed_at = Instant::now().checked_sub(NOTHING_MORE * 2).unwrap();
         for capture in [&mut unplugged, &mut mute] {
             capture.save();
             assert_eq!(capture.problem, Some("The microphone stopped."));
             assert!(!capture.inbox.open.load(Ordering::Acquire));
-            assert_eq!(capture.archive.load().unwrap().len(), 800);
+            assert_eq!(capture.archive.samples().len(), 800);
         }
+    }
+
+    #[test]
+    fn a_microphone_that_changes_its_rate_is_noticed() {
+        let start = Instant::now();
+        let is_wrong = |came: usize| {
+            let mut pace = Pace {
+                since: start,
+                samples: 0,
+            };
+            assert!(!pace.is_wrong(start + PACE / 2, came, 48_000));
+            pace.is_wrong(start + PACE, came, 48_000)
+        };
+        assert!(!is_wrong(48_000));
+        assert!(!is_wrong(44_100));
+        assert!(is_wrong(24_000));
+        assert!(is_wrong(96_000));
     }
 }

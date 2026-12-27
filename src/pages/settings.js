@@ -2,7 +2,7 @@
 
 import { button, choice, confirm, field, select, shortcut, toggle } from "../lib/controls.js";
 import { h } from "../lib/dom.js";
-import { isLinux, LANGUAGES, size } from "../lib/format.js";
+import { isLinux, isMouse, LANGUAGES, size } from "../lib/format.js";
 import { progress } from "./dictations.js";
 
 /// Services that were read about in December 2026. Any other one with the same kind of address
@@ -46,6 +46,7 @@ function speech(app) {
 function models(app) {
   const { state, backend, act } = app;
   const { model } = state.settings;
+  const download = state.download && progress(app);
   const remove = (m) => async () => {
     if (!(await confirm(`Delete ${m.name}?`, `This frees ${size(m.bytes)}. You can download it again.`, "Delete"))) return;
     await act(() => backend.deleteModel(m.file));
@@ -54,7 +55,7 @@ function models(app) {
   return h("div", { class: "sub" },
     h("h3", {}, "Model"),
     choice("model", "Whisper model", state.models.map((m) => {
-      const loading = state.download?.file === m.file ? progress(app) : null;
+      const loading = state.download?.file === m.file ? download : null;
       return {
         value: m.file,
         label: m.name,
@@ -66,7 +67,7 @@ function models(app) {
             : button("Download", () => act(() => backend.downloadModel(m.file)), { "aria-label": `Download ${m.name}`, disabled: state.download !== null })),
       };
     }), model, (value) => app.change({ model: value })),
-    state.download && progress(app).bar);
+    download?.bar);
 }
 
 function cleanup(app) {
@@ -116,13 +117,16 @@ function service(app) {
 
 function keys(app) {
   const { hold_key, toggle_key, again_key } = app.state.settings;
+  const pickMouse = isLinux ? null : (on) => app.act(() => app.backend.pickMouseButton(on));
   return h("section", {},
     h("h2", {}, "Shortcuts"),
     shortcut("hold-key", "Hold to talk",
       hold_key === "fn" ? "If fn also opens the emojis, choose “Do Nothing” for it in the keyboard settings of macOS." : "The text is written when you let go.",
-      hold_key, (value) => app.change({ hold_key: value }), { fn: !isLinux }),
-    shortcut("toggle-key", "Start and stop", "Press once to start, and once to stop.", toggle_key, (value) => app.change({ toggle_key: value })),
-    shortcut("again-key", "Write the last dictation again", "For a text that did not arrive, or that you want in a second place.", again_key, (value) => app.change({ again_key: value })));
+      hold_key, (value) => app.change({ hold_key: value }), { fn: !isLinux, pickMouse }),
+    shortcut("toggle-key", "Start and stop",
+      isMouse(toggle_key) ? "Click to start, and click again to stop. Or hold the button while you talk." : "Press once to start, and once to stop.",
+      toggle_key, (value) => app.change({ toggle_key: value }), { pickMouse }),
+    shortcut("again-key", "Write the last dictation again", "For a text that did not arrive, or that you want in a second place.", again_key, (value) => app.change({ again_key: value }), { pickMouse }));
 }
 
 function after(app) {
@@ -139,5 +143,5 @@ function after(app) {
 const about = ({ act, backend, change, state }) =>
   h("section", {},
     toggle("login", "Open at login", "GHZ Voice is then always ready. Its window stays closed.", state.settings.open_at_login, (value) => change({ open_at_login: value })),
-    h("p", { class: "help" }, "GHZ Voice is free and open source. It has no account, and it sends nothing by itself."),
+    h("p", { class: "help" }, `GHZ Voice ${state.setup.version} is free and open source. It has no account, it sends nothing by itself, and it does not look for updates.`),
     button("Open the data folder", () => act(backend.openDataFolder)));

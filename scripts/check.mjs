@@ -48,7 +48,9 @@ const steps = {
   },
   async app() {
     const { ok, text } = await cargo(["test", "--locked"], DEAD_PROXY);
-    return { ok, note: /^test result: .*? (\d+ passed)/m.exec(text)?.[1], text };
+    // The tests that failed come before what cargo compiled.
+    const failures = /^failures:\n([\s\S]*?)^test result:/m.exec(text)?.[1];
+    return { ok, note: /^test result: .*? (\d+ passed)/m.exec(text)?.[1], text: failures ?? text };
   },
 };
 

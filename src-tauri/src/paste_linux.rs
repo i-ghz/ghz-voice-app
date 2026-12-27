@@ -170,12 +170,13 @@ pub fn copy(text: &str) -> Result<()> {
 }
 
 /// Pastes a text in the app that `in_front` puts in front. After an error, copy the text: the
-/// person can paste it.
+/// person can paste it. `_is_there`: only macOS waits for keys to go up, and must look again.
 pub fn paste(
     paster: &Arc<Paster>,
     text: &str,
     settings: &Settings,
     in_front: impl FnOnce() -> bool,
+    _is_there: impl Fn() -> bool,
 ) -> Result<()> {
     let lent = if settings.restore_clipboard {
         paster.lend(text)?
@@ -238,8 +239,9 @@ fn press_v(keyboard: &Keyboard, shifted: bool) -> Result<()> {
     keyboard.press(keys)
 }
 
-/// Return, alone.
-pub fn press_enter(paster: &Paster) -> Result<()> {
+/// Return, alone, if `is_there` says that the app is still in front.
+pub fn press_enter(paster: &Paster, is_there: impl Fn() -> bool) -> Result<()> {
+    ensure!(is_there(), "another app is in front");
     if !is_wayland() {
         let output = run("xdotool", &["key", "--clearmodifiers", "Return"], None)?;
         ensure!(output.ok, "xdotool could not press the key");

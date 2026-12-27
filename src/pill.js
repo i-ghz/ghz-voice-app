@@ -14,6 +14,7 @@ const stop = () => button("Stop", backend.toggleDictation, { class: "strong" });
 function parts() {
   const { hold_key, toggle_key } = state.settings;
   const shortcut = hold_key || toggle_key;
+  if (state.phase === "starting") return [bars(), h("span", { class: "grow" }, "Starting"), stop()];
   if (state.phase === "listening") {
     return [bars(), h("span", { class: "grow" }, state.handsFree ? "Listening, hands free" : "Listening"), stop()];
   }
@@ -33,9 +34,11 @@ function parts() {
   ];
 }
 
+let meter;
 function draw() {
   bar.className = state.phase;
   bar.replaceChildren(h("div", { class: "in", role: "status" }, ...parts()));
+  meter = null;
 }
 
 let hiding;
@@ -48,14 +51,18 @@ function tell(notice) {
 
 on("phase", (phase) => {
   state.phase = phase;
-  if (phase === "listening") Object.assign(state, { handsFree: false, notice: "" });
+  // Not later: a quick press is let go before the microphone is open.
+  if (phase === "starting") Object.assign(state, { handsFree: false, notice: "" });
   draw();
 });
 on("hands-free", () => {
   state.handsFree = true;
   draw();
 });
-on("level", (level) => setLevel(bar, level));
+on("level", (level) => {
+  meter ??= bar.querySelectorAll(".bars i");
+  setLevel(meter, level);
+});
 on("notice", async (notice) => {
   tell(notice);
   const mine = hiding;

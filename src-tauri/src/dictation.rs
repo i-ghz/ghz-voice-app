@@ -7,19 +7,20 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
-use crate::audio::recorder::{Control, Recorder, Sound};
+use crate::audio::recorder::{Control, Recorder, Recording};
 use crate::cleanup::{self, ollama, Reach};
 use crate::events::{self, Phase};
-use crate::failure::Failure;
+use crate::failure::{Failure, KeysDown};
 use crate::front_app::{self, App};
 use crate::history::Entry;
 use crate::last::{self, Last};
 use crate::log::note;
-use crate::service::Service;
-use crate::settings::{Engine, Settings};
+use crate::service::{self, Service};
+use crate::settings::{Cleanup, Engine, Settings};
 use crate::state::AppState;
 use crate::text::silence::said_nothing;
-use crate::transcription::{local, Heard};
+use crate::transcription::ahead::{self, Ahead};
+use crate::transcription::{local, models, Heard};
 use crate::{hotkey, paste, permissions, windows};
 
 /// What started a dictation.
@@ -164,16 +165,33 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
         By::Holding | By::Key => state.front_apps.now(),
     };
     let mut is_secret = permissions::password_field();
-    windows::show_pill(app);
-    paste::find_v(app);
-
     let settings = state.settings.lock().clone();
-    ready(&state, &settings)?;
-    permissions::need_microphone()?;
-    let recorder = Recorder::open(settings.microphone.as_deref())?;
-    hotkey::take_escape(app, true); // the microphone is already open: no word is lost
+    events::phase(app, Phase::Starting);
+    // The bar answers the key at once. It waits for the main thread, and the microphone does not
+    // wait for it: the person already talks.
+    let bar = app.clone();
+    thread::spawn(move || windows::show_pill(&bar));
+    let started = Instant::now();
+    let opened = open(&state, &settings);
+    let open_ms = started.elapsed().as_millis();
+    paste::find_v(app);
+    let (recorder, mut ahead) = opened?;
+    hotkey::take_escape(app, true);
     events::phase(app, Phase::Listening);
-    let recording = recorder.listen(control, |level| events::level(app, level));
+    let recording = recorder.listen(
+        control,
+        |level| events::level(app, level),
+        |all, is_kept| {
+            // Four times a second. Behind the lock screen, the microphone does not stay open.
+            #[cfg(target_os = "macos")]
+            if !hotkey::is_here() {
+                control.leave();
+            }
+            if let Some(ahead) = &mut ahead {
+                ahead.hear(all, is_kept);
+            }
+        },
+    );
     control.stop.store(true, Ordering::Release); // a silence can end it too: `is_listening`
     if control.cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -186,14 +204,16 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     events::phase(app, Phase::Writing);
     // One text at a time, in the order they were said.
     let _turn = state.writing.lock();
-    let sound = recording.sound()?;
-    let sound_ms = ended.elapsed().as_millis();
-    let heard = hear(&state, &settings, &sound);
+    let heard = hear(&state, &settings, &recording, ahead);
+    drop(recording);
     // Before anything else: neither a problem nor a clean-up matters any more.
     if control.cancel.load(Ordering::Acquire) {
         return Ok(());
     }
-    let heard = heard?;
+    let (heard, problem) = heard?;
+    if let Some(problem) = problem {
+        events::notice(app, &problem);
+    }
     let heard_ms = ended.elapsed().as_millis();
     let no_words = || {
         Failure::new(
@@ -201,7 +221,7 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
             NO_WORDS,
         )
     };
-    if said_nothing(&heard.text, sound.voiced_ms) {
+    if heard.text.is_empty() {
         return Err(no_words());
     }
     let reach = Reach {
@@ -233,12 +253,10 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
         return Err(no_words());
     }
     let cleaned_ms = ended.elapsed().as_millis();
-    let written = write(&state, &settings, &text, enter, target.as_ref());
+    let written = write(&state, &settings, &text, enter, target.as_ref(), is_secret);
     // Times only, never a word: see log.rs.
     note(format!(
-        "timing: voice {} ms, sound {sound_ms} ms, words {} ms, clean-up {} ms, paste {} ms, total {} ms",
-        sound.voiced_ms,
-        heard_ms - sound_ms,
+        "timing: microphone {open_ms} ms, words {heard_ms} ms, clean-up {} ms, paste {} ms, total {} ms",
         cleaned_ms - heard_ms,
         ended.elapsed().as_millis() - cleaned_ms,
         ended.elapsed().as_millis(),
@@ -271,44 +289,93 @@ fn run(app: &AppHandle, control: &Control, by: By) -> Result<(), Failure> {
     written
 }
 
-/// Fails before the person talks for nothing, and warms the model up while they talk.
-fn ready(state: &AppState, settings: &Settings) -> Result<(), Failure> {
+/// Opens the microphone, and prepares what is needed after it. Fails before the person talks for
+/// nothing.
+fn open(state: &AppState, settings: &Settings) -> Result<(Recorder, Option<Ahead>), Failure> {
+    let path = state.store.models().join(&settings.model);
     match settings.engine {
         Engine::Cloud => {
             Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
         }
-        Engine::Local => {
-            let path = state.store.models().join(&settings.model);
-            if !path.exists() {
-                return Err(local::no_model());
-            }
-            let whisper = state.whisper.clone();
-            // A problem comes back from `hear`, which asks for the same model.
-            thread::spawn(move || whisper.load(&path).map(|_| ()));
-        }
+        Engine::Local if !path.exists() => return Err(local::no_model()),
+        Engine::Local => {}
     }
-    Ok(())
+    permissions::need_microphone()?;
+    // First of all, so that the first word is there.
+    let recorder = Recorder::open(settings.microphone.as_deref())?;
+    if settings.cleanup == Cleanup::Ollama {
+        let (client, model) = (state.ollama.clone(), settings.ollama_model.clone());
+        // A problem comes back when there is a text to correct.
+        thread::spawn(move || ollama::warm_up(&client, ollama::URL, &model));
+    }
+    let ahead = (settings.engine == Engine::Local).then(|| {
+        let hint = local::hint(&settings.words);
+        Ahead::start(state.whisper.clone(), path, chosen(settings), hint)
+    });
+    Ok((recorder, ahead))
 }
 
-fn hear(state: &AppState, settings: &Settings, sound: &Sound) -> Result<Heard, Failure> {
-    let language = Some(settings.language.as_str()).filter(|language| *language != "auto");
-    match settings.engine {
-        Engine::Local => {
-            let model = state
-                .whisper
-                .load(&state.store.models().join(&settings.model))?;
-            let hint = local::hint(&settings.words);
-            local::transcribe(&model, &sound.samples, language, &hint)
-        }
-        Engine::Cloud => {
-            let service = Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
-            let text =
-                service.transcribe(&settings.cloud.speech_model, &sound.samples, language)?;
-            Ok(Heard {
+/// The language of the settings. `None`: Whisper finds it.
+fn chosen(settings: &Settings) -> Option<String> {
+    Some(settings.language.clone()).filter(|language| language != "auto")
+}
+
+/// A service that is slower than this loses its turn, when Whisper can do it here.
+const SERVICE_PATIENCE: Duration = Duration::from_secs(20);
+
+/// The words of a recording, empty when there are none, and something to tell the person.
+fn hear(
+    state: &AppState,
+    settings: &Settings,
+    recording: &Recording,
+    ahead: Option<Ahead>,
+) -> Result<(Heard, Option<String>), Failure> {
+    let path = state.store.models().join(&settings.model);
+    let chosen = chosen(settings);
+    let ready = ahead.map(Ahead::finish).unwrap_or_default();
+    let rest = match recording.sound(ready.samples) {
+        Ok(rest) => Some(rest),
+        Err(_) if !ready.text.is_empty() => None, // a silence after the last piece
+        Err(failure) => return Err(failure),
+    };
+    let here = |ready, rest| {
+        let model = state.whisper.load(&path)?;
+        let hint = local::hint(&settings.words);
+        let (heard, failure) = ahead::complete(&model, ready, rest, chosen.as_deref(), &hint)?;
+        let told = failure.map(|failure| {
+            note(&failure.logged);
+            "The end could not be read. What was heard before is written.".to_owned()
+        });
+        Ok((heard, told))
+    };
+    let (Engine::Cloud, Some(sound)) = (settings.engine, &rest) else {
+        return here(ready, rest.as_ref());
+    };
+    let is_here = models::is_whole(&path);
+    let patience = if is_here {
+        SERVICE_PATIENCE
+    } else {
+        service::PATIENCE
+    };
+    let service = Service::open(&state.service, &settings.cloud.url, state.keys.as_ref())?;
+    let model = &settings.cloud.speech_model;
+    match service.transcribe(model, &sound.samples, chosen.as_deref(), patience) {
+        Ok(text) if said_nothing(&text, sound.voiced_ms) => Ok((Heard::default(), None)),
+        Ok(text) => Ok((
+            Heard {
                 text,
-                language: language.map(str::to_owned),
-            })
+                language: chosen,
+            },
+            None,
+        )),
+        // What was said is not lost with the network.
+        Err(failure) if is_here => {
+            note(&failure.logged);
+            let told = format!("{} Whisper wrote this on your Mac.", failure.shown);
+            let (heard, _) = here(ready, rest.as_ref()).map_err(|_: Failure| failure)?;
+            Ok((heard, Some(told)))
         }
+        Err(failure) => Err(failure),
     }
 }
 
@@ -318,7 +385,7 @@ pub fn again(app: &AppHandle) {
     with_last(app, |app, settings, text| {
         let state = app.state::<AppState>();
         let target = state.front_apps.now();
-        write(&state, settings, text, false, target.as_ref())
+        write(&state, settings, text, false, target.as_ref(), false)
     });
 }
 
@@ -361,18 +428,20 @@ fn with_last(
 /// An app reads the clipboard a little after Command V. Return must not come before.
 const BEFORE_ENTER: Duration = Duration::from_millis(200);
 
-/// At the cursor, or in the clipboard. After an error, the text is in the clipboard. `enter`: then
-/// presses Return.
+/// At the cursor, or in the clipboard. After an error, the text is in the clipboard, or in the
+/// history: see `is_to_copy`. `enter`: then presses Return. `is_secret`: the history does not get it.
 fn write(
     state: &AppState,
     settings: &Settings,
     text: &str,
     enter: bool,
     target: Option<&App>,
+    is_secret: bool,
 ) -> Result<(), Failure> {
+    let is_kept = || settings.keep_history && !is_secret && !permissions::password_field();
     let copied = || {
         paste::copy(text).map_err(|error| {
-            let kept = if settings.keep_history && !permissions::password_field() {
+            let kept = if is_kept() {
                 " It is in the history."
             } else {
                 ""
@@ -389,7 +458,10 @@ fn write(
     if !permissions::accessibility(false) {
         copied()?;
         return Err(Failure::new(
-            "The text is copied. To paste it for you, GHZ Voice needs Accessibility in System Settings.",
+            format!(
+                "The text is copied: press Command V. To paste it for you, GHZ Voice needs “{}”.",
+                permissions::control_page()
+            ),
             "accessibility refused",
         ));
     }
@@ -401,11 +473,19 @@ fn write(
         None => text.to_owned(),
     };
     let in_front = || front_app::bring_back(target);
-    if let Err(error) = paste::paste(&state.paster, &spaced, settings, in_front) {
+    let is_there = || is_in_front(state, target);
+    if let Err(error) = paste::paste(&state.paster, &spaced, settings, in_front, is_there) {
+        let logged = format!("paste: {error}");
+        if !is_to_copy(&error, settings, is_kept()) {
+            return Err(Failure::new(
+                "Shift, Control or Option stayed down, so the text was not pasted. It is in the history.",
+                logged,
+            ));
+        }
         copied()?;
         return Err(Failure::new(
             "The text is copied, but it could not be pasted.",
-            format!("paste: {error}"),
+            logged,
         ));
     }
     if enter {
@@ -415,18 +495,41 @@ fn write(
     Ok(())
 }
 
+/// After a paste that failed: the words are never lost. A paste that did not even begin leaves the
+/// clipboard to the person, when the text is somewhere else.
+fn is_to_copy(error: &anyhow::Error, settings: &Settings, is_kept: bool) -> bool {
+    !(error.is::<KeysDown>() && settings.restore_clipboard && is_kept)
+}
+
 fn press_enter(state: &AppState, target: Option<&App>) -> Result<(), Failure> {
-    let problem = |logged: String| Failure::new("Return could not be pressed.", logged);
     // Somebody can have changed the app in between: Return could then say yes to anything.
-    if target.is_some() && state.front_apps.now().as_ref() != target {
-        return Err(problem("return: another app is in front".to_owned()));
-    }
-    paste::press_enter(&state.paster).map_err(|error| problem(format!("return: {error}")))
+    paste::press_enter(&state.paster, || is_in_front(state, target))
+        .map_err(|error| Failure::new("Return could not be pressed.", format!("return: {error}")))
+}
+
+/// The app is in front now. Without an app, the text goes where the cursor is.
+fn is_in_front(state: &AppState, target: Option<&App>) -> bool {
+    target.is_none() || state.front_apps.now().as_ref() == target
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_that_did_not_begin_takes_the_clipboard_only_to_save_the_words() {
+        let mine = Settings::default();
+        let keys = anyhow::Error::from(KeysDown);
+        assert!(!is_to_copy(&keys, &mine, true));
+        assert!(is_to_copy(&keys, &mine, false), "a password, or no history");
+        let other = anyhow::anyhow!("another app came in front");
+        assert!(is_to_copy(&other, &mine, true), "to paste it by hand");
+        let free = Settings {
+            restore_clipboard: false,
+            ..mine
+        };
+        assert!(is_to_copy(&keys, &free, true));
+    }
 
     #[test]
     fn a_dictation_that_ends_leaves_the_place_of_the_next_one() {

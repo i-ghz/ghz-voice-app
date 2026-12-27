@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSWorkspace, NSWorkspaceDidActivateApplicationNotification};
+use objc2_app_kit::{
+    NSRunningApplication, NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
+};
+use objc2_foundation::NSString;
 use parking_lot::Mutex;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +113,13 @@ pub fn touched_since(at: Instant) -> bool {
         .any(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(KEYBOARD, *kind) } < since)
 }
 
+fn is_running(id: &str) -> bool {
+    autoreleasepool(|_| {
+        let id = NSString::from_str(id);
+        !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty()
+    })
+}
+
 /// Puts the app back in front if it is not there any more, waits for it, and says if it is there.
 /// Without an app, the text goes where the cursor is.
 pub fn bring_back(app: Option<&App>) -> bool {
@@ -120,6 +130,10 @@ pub fn bring_back(app: Option<&App>) -> bool {
     let is_there = || matches!(front(), Front::Other(now) if now.id == app.id);
     if is_there() {
         return true;
+    }
+    // `open` would start it again, and the text would land in an empty window.
+    if !is_running(&app.id) {
+        return false;
     }
     let _ = Command::new("/usr/bin/open")
         .args(["-b", &app.id])
@@ -139,6 +153,18 @@ pub fn bring_back(app: Option<&App>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_that_was_closed_is_not_started_again() {
+        assert!(is_running("com.apple.loginwindow")); // always there
+        let closed = App {
+            id: "com.example.closed".into(),
+            name: "Closed".into(),
+        };
+        let started = Instant::now();
+        assert!(!bring_back(Some(&closed)));
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
 
     #[test]
     fn a_click_on_our_bar_does_not_change_the_target() {

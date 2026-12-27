@@ -28,7 +28,19 @@ const app = {
     words: isNew ? [] : [{ heard: "post gres", written: "Postgres" }, { heard: "you ex", written: "UX" }],
     phrases: isNew ? [] : [{ said: "my address", text: "1 Example Street, Exampletown" }],
   },
-  setup: { microphone: isNew ? "not-asked" : "granted", accessibility: !isNew, fn_key: !isNew, speech: !isNew, shortcut_problem: null },
+  setup: {
+    microphone: isNew ? "not-asked" : "granted",
+    control: isNew ? "refused" : "granted",
+    control_page: "System & App Protection Override",
+    fn_key: !isNew,
+    mouse: true,
+    speech: !isNew,
+    shortcut_problem: null,
+    settings_problem: null,
+    fn_use: null,
+    misplaced: false,
+    version: "0.0.0",
+  },
   models: [
     { file: "ggml-base.bin", name: "Base", about: "Small and fast. Makes mistakes, mostly outside English.", bytes: 147951465, installed: false, recommended: false },
     { file: "ggml-large-v3-turbo-q5_0.bin", name: "Large v3 Turbo, compressed", about: "The best choice for most people, in any language.", bytes: 574041195, installed: !isNew, recommended: true },
@@ -48,12 +60,15 @@ const commands = {
     app.settings = settings;
     return settings;
   },
+  pick_mouse_button: () => null,
   get_setup: () => app.setup,
   ask_permission: ({ page }) => {
     if (page === "microphone") app.setup.microphone = "granted";
-    if (page === "accessibility") app.setup.accessibility = true;
-    if (page === "input-monitoring") app.setup.fn_key = true;
+    if (page === "accessibility") app.setup.control = "granted";
+    if (page === "input-monitoring") app.setup.fn_key = app.setup.mouse = true;
   },
+  close_settings_problem: () => { app.setup.settings_problem = null; },
+  restart: () => null,
   microphones: () => ["MacBook Pro Microphone", "Studio Display Microphone"],
   list_models: () => app.models,
   download_model: () => null,

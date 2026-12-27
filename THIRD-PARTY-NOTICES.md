@@ -4,6 +4,8 @@ GHZ Voice is under the [MIT licence](LICENSE). The app also contains the code of
 
 `npm run notices` writes this file from `src-tauri/Cargo.lock`.
 
+No code of another dictation app is in it. Some of its rules for the keys and the paste come from problems that people described to [Handy](https://github.com/cjpais/Handy), [handy-keys](https://github.com/handy-computer/handy-keys) and [OpenWhispr](https://github.com/OpenWhispr/openwhispr), all under MIT. The idea of writing a long dictation in pieces, while the person still talks, also comes from Handy, copyright (c) 2025 CJ Pais.
+
 - [whisper.cpp and ggml](https://github.com/ggml-org/whisper.cpp), MIT: they are inside the package `whisper-rs-sys`.
 - YaRN, MIT, copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng: a few functions of it are inside ggml.
 - [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk), the font of the windows, SIL Open Font License 1.1.
@@ -37,7 +39,6 @@ GHZ Voice is under the [MIT licence](LICENSE). The app also contains the code of
 | [core-foundation](https://github.com/servo/core-foundation-rs) | 0.10.1 | MIT OR Apache-2.0 |
 | [core-foundation](https://github.com/servo/core-foundation-rs) | 0.9.4 | MIT OR Apache-2.0 |
 | [core-foundation-sys](https://github.com/servo/core-foundation-rs) | 0.8.7 | MIT OR Apache-2.0 |
-| [core-graphics](https://github.com/servo/core-foundation-rs) | 0.24.0 | MIT OR Apache-2.0 |
 | [core-graphics](https://github.com/servo/core-foundation-rs) | 0.25.0 | MIT OR Apache-2.0 |
 | [core-graphics-types](https://github.com/servo/core-foundation-rs) | 0.2.0 | MIT OR Apache-2.0 |
 | [coreaudio-rs](https://github.com/RustAudio/coreaudio-rs.git) | 0.11.3 | MIT/Apache-2.0 |
@@ -77,6 +78,7 @@ GHZ Voice is under the [MIT licence](LICENSE). The app also contains the code of
 | [futures-util](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT OR Apache-2.0 |
 | [generic-array](https://github.com/fizyk20/generic-array.git) | 0.14.7 | MIT |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.3.4 | MIT OR Apache-2.0 |
+| [getrandom](https://github.com/rust-random/getrandom) | 0.4.3 | MIT OR Apache-2.0 |
 | [glob](https://github.com/rust-lang/glob) | 0.3.4 | MIT OR Apache-2.0 |
 | [global-hotkey](https://github.com/tauri-apps/global-hotkey) | 0.8.0 | Apache-2.0 OR MIT |
 | [h2](https://github.com/hyperium/h2) | 0.4.19 | MIT |
@@ -229,8 +231,8 @@ GHZ Voice is under the [MIT licence](LICENSE). The app also contains the code of
 | [uuid](https://github.com/uuid-rs/uuid) | 1.26.1 | Apache-2.0 OR MIT |
 | [walkdir](https://github.com/BurntSushi/walkdir) | 2.5.0 | Unlicense/MIT |
 | [want](https://github.com/seanmonstar/want) | 0.3.1 | MIT |
-| [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) | 0.14.4 | Unlicense |
-| [whisper-rs-sys](https://codeberg.org/tazz4843/whisper-rs) | 0.13.1 | Unlicense |
+| [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) | 0.16.0 | Unlicense |
+| [whisper-rs-sys](https://codeberg.org/tazz4843/whisper-rs) | 0.15.0 | Unlicense |
 | [window-vibrancy](https://github.com/tauri-apps/tauri-plugin-vibrancy) | 0.6.0 | Apache-2.0 OR MIT |
 | [winnow](https://github.com/winnow-rs/winnow) | 1.0.4 | MIT |
 | [writeable](https://github.com/unicode-org/icu4x) | 0.6.4 | Unicode-3.0 |
@@ -264,7 +266,7 @@ These packages name their licence, but come without its text. The text of each l
 - unic-common 0.9.0, MIT/Apache-2.0, by The UNIC Project Developers
 - unic-ucd-ident 0.9.0, MIT/Apache-2.0, by The UNIC Project Developers
 - unic-ucd-version 0.9.0, MIT/Apache-2.0, by The UNIC Project Developers
-- whisper-rs-sys 0.13.1, Unlicense
+- whisper-rs-sys 0.15.0, Unlicense
 
 ### adler2 2.0.1, anyhow 1.0.104, atomic-waker 1.1.2, erased-serde 0.4.10, fastrand 2.5.0, itoa 1.0.18, once_cell 1.21.4, pin-project-lite 0.2.17, rustix 1.1.7, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.157, serde-untagged 0.1.9, thiserror 1.0.69, thiserror 2.0.20, typeid 1.0.3, zmij 1.0.23
 
@@ -604,7 +606,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.24.0, core-graphics 0.25.0, core-graphics-types 0.2.0
+### core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0
 
 ```text
 Copyright (c) 2012-2013 Mozilla Foundation
@@ -1838,6 +1840,37 @@ SOFTWARE.
 
 ```text
 Copyright (c) 2018-2025 The rust-random Project Developers
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### getrandom 0.4.3
+
+```text
+Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -4739,7 +4772,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### whisper-rs 0.14.4
+### whisper-rs 0.16.0
 
 ```text
 This is free and unencumbered software released into the public domain.

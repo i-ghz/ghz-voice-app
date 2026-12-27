@@ -9,6 +9,8 @@ mod spoken;
 
 pub use spoken::take_enter;
 
+use std::time::Duration;
+
 use reqwest::blocking::Client;
 
 use crate::failure::Failure;
@@ -59,6 +61,11 @@ pub fn clean(
             }
         }
     };
+    // Nobody said these new lines: a model or a service wrote them. The ones of a phrase stay.
+    let text = match place {
+        Some(prompt::Place::Terminal) => guard::one_line(&text),
+        _ => text,
+    };
     (phrases::inside(&text, &settings.phrases), failure)
 }
 
@@ -70,6 +77,7 @@ fn corrected(
 ) -> Result<String, Failure> {
     let system = prompt::system(&settings.words, app);
     let user = prompt::user(said);
+    let patience = patience(said);
     let answer = if settings.cleanup == Cleanup::Ollama {
         ollama::ask(
             reach.ollama,
@@ -77,13 +85,14 @@ fn corrected(
             &settings.ollama_model,
             &system,
             &user,
-            ollama::PATIENCE,
+            patience,
         )?
     } else {
         Service::open(reach.service, &settings.cloud.url, reach.keys)?.ask(
             &settings.cloud.text_model,
             &system,
             &user,
+            patience,
         )?
     };
     let answer = guard::only_text(&answer);
@@ -95,6 +104,12 @@ fn corrected(
         ));
     }
     Ok(text.to_owned())
+}
+
+/// How long the text can wait for a model. Then the simple rules are used, and the text is there.
+fn patience(said: &str) -> Duration {
+    let seconds = 6 + said.len() as u64 / 50;
+    Duration::from_secs(seconds.min(30))
 }
 
 /// "OK" and "merci" have nothing to correct: do not wait for a model.
@@ -241,6 +256,57 @@ mod tests {
         let (text, failure) = run(&settings(Cleanup::Ollama), &server.url, "Um, start it");
         assert_eq!(text, "Start it");
         assert!(failure.is_some());
+    }
+
+    /// In a terminal, a new line runs what is before it.
+    #[test]
+    fn in_a_terminal_only_the_phrases_of_the_person_hold_a_new_line() {
+        let written = |id: &str, cleanup, heard: &str, answer: &str| {
+            let server = Server::start([
+                Answer::json(200, OLLAMA),
+                Answer::json(200, &serde_json::json!({ "response": answer }).to_string()),
+            ]);
+            let reach = Reach {
+                service: &Clients::default(),
+                ollama: &ollama::client(),
+                ollama_url: &server.url,
+                keys: &InMemory::default(),
+            };
+            let mut settings = settings(cleanup);
+            settings.phrases[0].text = "make\nmake test\n".into();
+            let app = App {
+                id: id.into(),
+                name: String::new(),
+            };
+            clean(&reach, &settings, heard, Some("en"), Some(&app)).0
+        };
+        let (terminal, mail) = ("com.apple.Terminal", "com.apple.mail");
+        // Written by a text model.
+        let (said, answer) = (
+            "remove it then list the files",
+            "Remove it\n\n  then list the files",
+        );
+        let asked = |id| written(id, Cleanup::Ollama, said, answer);
+        assert_eq!(asked(terminal), "Remove it then list the files");
+        assert_eq!(asked(mail), answer);
+        // Written by a speech service.
+        let heard = "remove it\r\nthen list the files\n";
+        for cleanup in [Cleanup::Off, Cleanup::Basic] {
+            let text = written(terminal, cleanup, heard, "");
+            assert_eq!(text, "remove it then list the files");
+        }
+        assert!(written(mail, Cleanup::Off, heard, "").contains('\n'));
+        // Written by the person.
+        let phrase = written(terminal, Cleanup::Off, "My\nsignature.", "");
+        assert_eq!(phrase, "make\nmake test\n");
+        let inside = written(terminal, Cleanup::Off, "then\nmy signature", "");
+        assert_eq!(inside, "then make\nmake test\n");
+    }
+
+    #[test]
+    fn a_short_text_does_not_wait_long_for_a_model() {
+        assert_eq!(patience("Start it"), Duration::from_secs(6));
+        assert_eq!(patience(&"a".repeat(10_000)), Duration::from_secs(30));
     }
 
     #[test]

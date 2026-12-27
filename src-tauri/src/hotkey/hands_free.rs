@@ -10,6 +10,14 @@ const TAP: Duration = Duration::from_millis(280);
 /// The second tap must start this soon after the end of the first.
 pub const SECOND_TAP: Duration = Duration::from_millis(350);
 
+/// Another key this soon after the fn key makes it fn and an arrow, not a dictation. Later, the
+/// person is talking, and what was said is not thrown away.
+const TOGETHER: Duration = Duration::from_secs(1);
+/// The fn key of a recent Mac also sends a key of its own when it goes up. That is not another key.
+const ECHO: Duration = Duration::from_millis(30);
+/// The time macOS gives for a key that this app pressed is not exactly ours.
+const NEAR: Duration = Duration::from_millis(100);
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     /// Record for as long as the key is held.
@@ -72,6 +80,35 @@ impl Taps {
         Action::WaitForSecondTap(state.presses)
     }
 
+    /// fn and another key: page down, delete forward, F5. True once, and this press then means
+    /// nothing, neither a dictation nor the first of two taps.
+    ///
+    /// `key`: when a key that is not a modifier went down for the last time. `ours`: when this app
+    /// pressed one, to paste.
+    pub fn is_with_another_key(
+        &self,
+        now: Instant,
+        key: Option<Instant>,
+        ours: Option<Instant>,
+    ) -> bool {
+        let mut state = self.0.lock();
+        let (Some(pressed_at), Some(key)) = (state.pressed_at, key) else {
+            return false;
+        };
+        let since = key.checked_duration_since(pressed_at);
+        let is_together = since.is_some_and(|since| !since.is_zero() && since <= TOGETHER);
+        let is_echo = now.saturating_duration_since(key) < ECHO;
+        let is_ours = ours.is_some_and(|ours| {
+            key.saturating_duration_since(ours) < NEAR && ours.saturating_duration_since(key) < NEAR
+        });
+        if !is_together || is_echo || is_ours {
+            return false;
+        }
+        state.pressed_at = None;
+        state.tapped_at = None;
+        true
+    }
+
     /// True when no press came after this tap.
     pub fn was_alone(&self, press: u64) -> bool {
         let mut state = self.0.lock();
@@ -83,9 +120,50 @@ impl Taps {
     }
 }
 
+/// A click shorter than this goes on without the button. A longer one is held to talk. Nobody can
+/// say a word in this time, and a slow click is still a click.
+const CLICK: Duration = Duration::from_millis(500);
+
+/// The button of a mouse that starts and stops: a click starts, the next one stops. When the first
+/// one is held, letting go stops.
+#[derive(Default)]
+pub struct Clicks(Mutex<Option<Instant>>);
+
+impl Clicks {
+    pub fn press(&self, now: Instant, recording: bool) -> Action {
+        *self.0.lock() = (!recording).then_some(now);
+        if recording {
+            Action::Stop
+        } else {
+            Action::Start
+        }
+    }
+
+    pub fn release(&self, now: Instant) -> Action {
+        match self.0.lock().take() {
+            None => Action::Nothing, // this press stopped the recording
+            Some(pressed_at) if now.duration_since(pressed_at) > CLICK => Action::Stop,
+            Some(_) => Action::HandsFree,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_starts_the_next_one_stops_and_a_long_one_does_both() {
+        let (clicks, start) = (Clicks::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(clicks.press(at(0), false), Action::Start);
+        assert_eq!(clicks.release(at(300)), Action::HandsFree);
+        assert_eq!(clicks.press(at(5000), true), Action::Stop);
+        assert_eq!(clicks.release(at(7000)), Action::Nothing);
+
+        assert_eq!(clicks.press(at(8000), false), Action::Start);
+        assert_eq!(clicks.release(at(10_000)), Action::Stop);
+    }
 
     struct Keyboard {
         taps: Taps,
@@ -105,6 +183,11 @@ mod tests {
         }
         fn release(&self, ms: u64) -> Action {
             self.taps.release(self.start + Duration::from_millis(ms))
+        }
+        fn is_with_another_key(&self, now: u64, key: Option<u64>, ours: Option<u64>) -> bool {
+            let at = |ms: u64| self.start + Duration::from_millis(ms);
+            self.taps
+                .is_with_another_key(at(now), key.map(at), ours.map(at))
         }
     }
 
@@ -144,6 +227,43 @@ mod tests {
         assert_eq!(fn_key.release(100), Action::WaitForSecondTap(1));
         assert!(fn_key.taps.was_alone(1));
         assert_eq!(fn_key.press(600, false), Action::Start);
+    }
+
+    #[test]
+    fn fn_and_an_arrow_is_not_a_dictation() {
+        let fn_key = Keyboard::new();
+        assert_eq!(fn_key.press(1000, false), Action::Start);
+        assert!(!fn_key.is_with_another_key(1100, None, None));
+        assert!(
+            !fn_key.is_with_another_key(1100, Some(900), None),
+            "typed before"
+        );
+        assert!(fn_key.is_with_another_key(1200, Some(1150), None));
+        assert!(!fn_key.is_with_another_key(1300, Some(1250), None), "once");
+        assert_eq!(fn_key.release(1400), Action::Nothing);
+    }
+
+    #[test]
+    fn page_down_twice_does_not_start_to_record() {
+        let fn_key = Keyboard::new();
+        fn_key.press(0, false);
+        assert!(fn_key.is_with_another_key(120, Some(50), None));
+        assert_eq!(fn_key.release(120), Action::Nothing);
+        assert_eq!(fn_key.press(250, false), Action::Start);
+    }
+
+    #[test]
+    fn what_was_said_is_not_thrown_away_for_a_key() {
+        let fn_key = Keyboard::new();
+        fn_key.press(0, false);
+        let is_other = |now, key, ours| fn_key.is_with_another_key(now, Some(key), ours);
+        assert!(!is_other(5000, 4000, None), "in the middle of a sentence");
+        assert!(
+            !is_other(500, 300, Some(290)),
+            "the paste of the dictation before"
+        );
+        assert!(!is_other(800, 799, None), "the echo of fn itself");
+        assert_eq!(fn_key.release(800), Action::Stop);
     }
 
     #[test]

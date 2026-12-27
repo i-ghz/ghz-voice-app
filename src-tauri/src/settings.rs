@@ -1,7 +1,9 @@
 //! What the person chose, in `settings.json`.
 
+use std::io::ErrorKind;
+
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 use crate::storage::{set_aside, write_atomic, Store};
 use crate::text::words::words;
@@ -146,15 +148,15 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Reads a file of any version.
-    fn from_json(text: &str) -> serde_json::Result<Self> {
-        let value: Value = serde_json::from_str(text)?;
-        let settings = if value.get("version").is_some() {
-            serde_json::from_value(value)?
+    /// Reads a file of any version, and says if all of it was understood.
+    fn from_json(text: &str) -> serde_json::Result<(Self, bool)> {
+        let fields: Map<String, Value> = serde_json::from_str(text)?;
+        let (settings, whole) = if is_0_1(&fields) {
+            (from_0_1(&Value::Object(fields)), true)
         } else {
-            from_0_1(&value)
+            from_fields(fields)
         };
-        Ok(settings.checked())
+        Ok((settings.checked(), whole))
     }
 
     /// Puts every field in a state that the rest of the code can trust.
@@ -193,20 +195,92 @@ impl Settings {
         self
     }
 
-    pub fn load(store: &Store) -> Self {
+    /// The settings, and what to tell the person when a part of the file could not be read. The
+    /// file is then kept aside, as it was.
+    pub fn load(store: &Store) -> (Self, Option<&'static str>) {
         let path = store.settings();
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Self::default(); // the first start
+        let read = match std::fs::read(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return (Self::default(), None); // the first start
+            }
+            Err(_) => None,
+            Ok(bytes) => Self::from_json(&String::from_utf8_lossy(&bytes)).ok(),
         };
-        Self::from_json(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|_| {
-            set_aside(&path);
-            Self::default()
-        })
+        let (settings, problem) = match read {
+            Some((settings, true)) => return (settings, None),
+            Some((settings, false)) => (settings, SOME_LOST),
+            None => (Self::default(), ALL_LOST),
+        };
+        set_aside(&path);
+        if let Err(error) = settings.save(store) {
+            crate::log::note(format!("settings: {error}"));
+        }
+        (settings, Some(problem))
     }
 
     pub fn save(&self, store: &Store) -> anyhow::Result<()> {
         write_atomic(&store.settings(), &serde_json::to_vec_pretty(self)?)
     }
+
+    /// Writes these settings in place of a file of 0.1, which can hold keys. Another file stays.
+    pub fn replace_0_1(&self, store: &Store) -> anyhow::Result<()> {
+        let bytes = std::fs::read(store.settings()).unwrap_or_default();
+        let is_old = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+            .is_ok_and(|fields| is_0_1(&fields));
+        if is_old {
+            self.save(store)?;
+        }
+        Ok(())
+    }
+}
+
+const SOME_LOST: &str = "A part of your settings could not be read, and is as on the first day. The rest is here. The old file is in the data folder: its name starts with “settings.unreadable”.";
+const ALL_LOST: &str = "Your settings could not be read, so everything is as on the first day. The old file, with your dictionary and your phrases, is in the data folder: its name starts with “settings.unreadable”.";
+
+/// Field by field, so that one that is wrong does not take the dictionary with it: a file changed
+/// by hand, or written by another version. `false` when something was left out.
+fn from_fields(fields: Map<String, Value>) -> (Settings, bool) {
+    let is_good = |name: &str, value: &Value| {
+        serde_json::from_value::<Settings>(json!({ name: value })).is_ok()
+    };
+    let mut whole = true;
+    let mut good = Map::new();
+    for (name, mut value) in fields {
+        if !is_good(&name, &value) {
+            whole = false;
+            match &mut value {
+                Value::Array(lines) => lines.retain(|line| is_good(&name, &json!([line]))),
+                Value::Object(parts) => {
+                    parts.retain(|part, value| is_good(&name, &json!({ part: value })));
+                }
+                _ => continue,
+            }
+            if !is_good(&name, &value) {
+                continue;
+            }
+        }
+        good.insert(name, value);
+    }
+    let has_address = good
+        .get("cloud")
+        .is_some_and(|cloud| cloud.get("url").is_some());
+    let Ok(mut settings) = serde_json::from_value::<Settings>(Value::Object(good)) else {
+        return (Settings::default(), false);
+    };
+    // The address of the first day is not one that the person chose: nothing goes there.
+    if !has_address {
+        if settings.engine == Engine::Cloud {
+            (settings.engine, whole) = (Engine::default(), false);
+        }
+        if settings.cleanup == Cleanup::Cloud {
+            (settings.cleanup, whole) = (Cleanup::default(), false);
+        }
+    }
+    (settings, whole)
+}
+
+fn is_0_1(fields: &Map<String, Value>) -> bool {
+    !fields.contains_key("version")
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -261,7 +335,7 @@ mod tests {
 
     #[test]
     fn the_paid_mode_of_0_1_becomes_whisper_on_this_mac() {
-        let new = Settings::from_json(EXTERNAL_0_1).unwrap();
+        let new = Settings::from_json(EXTERNAL_0_1).unwrap().0;
         assert_eq!(new.engine, Engine::Local);
         assert_eq!(new.cleanup, Cleanup::Basic);
         assert_eq!(new.model, models::RECOMMENDED);
@@ -278,7 +352,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path());
         std::fs::write(store.settings(), EXTERNAL_0_1).unwrap();
-        Settings::load(&store).save(&store).unwrap();
+        Settings::load(&store).0.save(&store).unwrap();
         let written = std::fs::read_to_string(store.settings()).unwrap();
         assert!(!written.contains("old-secret"));
         assert!(!written.contains("api_keys"));
@@ -287,7 +361,7 @@ mod tests {
     #[test]
     fn the_private_mode_of_0_1_keeps_its_model_and_ollama() {
         let old = r#"{"mode": "private", "model": "ggml-large-v3-turbo.bin"}"#;
-        let new = Settings::from_json(old).unwrap();
+        let new = Settings::from_json(old).unwrap().0;
         assert_eq!(new.engine, Engine::Local);
         assert_eq!(new.model, "ggml-large-v3-turbo.bin");
         assert_eq!(new.cleanup, Cleanup::Ollama);
@@ -298,7 +372,7 @@ mod tests {
     fn what_is_saved_is_read_back_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path());
-        assert_eq!(Settings::load(&store), Settings::default());
+        assert_eq!(Settings::load(&store), (Settings::default(), None));
         let mine = Settings {
             engine: Engine::Cloud,
             language: "fr".into(),
@@ -310,18 +384,105 @@ mod tests {
             ..Settings::default()
         };
         mine.save(&store).unwrap();
-        assert_eq!(Settings::load(&store), mine);
+        assert_eq!(Settings::load(&store), (mine, None));
+    }
+
+    /// The files that were set aside, as they were.
+    fn kept(store: &Store) -> Vec<String> {
+        std::fs::read_dir(store.dir())
+            .unwrap()
+            .flatten()
+            .filter(|file| {
+                let name = file.file_name();
+                name.to_string_lossy().starts_with("settings.unreadable")
+            })
+            .map(|file| std::fs::read_to_string(file.path()).unwrap())
+            .collect()
     }
 
     #[test]
-    fn a_file_that_cannot_be_read_is_kept_aside() {
+    fn a_file_that_cannot_be_read_is_kept_aside_and_the_person_knows() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path());
-        std::fs::write(store.settings(), "{ not json").unwrap();
-        assert_eq!(Settings::load(&store), Settings::default());
-        let kept = std::fs::read_dir(dir.path()).unwrap().flatten().next();
-        let kept = std::fs::read_to_string(kept.unwrap().path()).unwrap();
-        assert_eq!(kept, "{ not json");
+        for broken in ["{ not json", "", "[]", "null"] {
+            std::fs::write(store.settings(), broken).unwrap();
+            assert_eq!(
+                Settings::load(&store),
+                (Settings::default(), Some(ALL_LOST))
+            );
+            assert!(kept(&store).contains(&broken.to_owned()), "{broken}");
+            assert_eq!(Settings::load(&store).1, None, "said once");
+            for file in std::fs::read_dir(store.dir()).unwrap().flatten() {
+                std::fs::remove_file(file.path()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrong_field_does_not_take_the_others_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let file = r#"{
+            "version": 3, "engine": "telepathy", "language": "fr", "paste": "yes",
+            "toggle_key": "ctrl+alt+k", "from_a_later_version": 1,
+            "words": [{"heard": "post grès", "written": "Postgres"}, {"heard": "alone"}, 4],
+            "phrases": {"said": "not a list"}
+        }"#;
+        std::fs::write(store.settings(), file).unwrap();
+        let (settings, problem) = Settings::load(&store);
+        let expected = Settings {
+            language: "fr".into(),
+            toggle_key: "ctrl+alt+k".into(),
+            words: vec![Word {
+                heard: "post grès".into(),
+                written: "Postgres".into(),
+            }],
+            ..Settings::default()
+        };
+        assert_eq!((&settings, problem), (&expected, Some(SOME_LOST)));
+        assert_eq!(kept(&store), [file]);
+        assert_eq!(Settings::load(&store), (expected, None));
+    }
+
+    #[test]
+    fn a_service_that_the_person_did_not_choose_is_never_used() {
+        let groq = Cloud::default().url;
+        let read = |cloud: Value| {
+            let file = json!({"version": 2, "engine": "cloud", "cleanup": "cloud", "language": "fr",
+                "cloud": cloud});
+            Settings::from_json(&file.to_string()).unwrap()
+        };
+        // The address is there: it stays, and only what is wrong is as on the first day.
+        let mine = "http://127.0.0.1:8080/v1";
+        let (settings, whole) =
+            read(json!({"url": mine, "speech_model": "whisper", "text_model": null}));
+        assert!(!whole);
+        assert_eq!(settings.engine, Engine::Cloud);
+        assert_eq!(settings.cloud.url, mine);
+        assert_eq!(settings.cloud.speech_model, "whisper");
+        // Nobody knows the address any more: everything stays on this Mac.
+        for lost in [
+            json!({"url": null, "speech_model": "whisper"}),
+            json!({"speech_model": "whisper"}),
+            json!("not an object"),
+        ] {
+            let (settings, whole) = read(lost.clone());
+            assert!(!whole, "{lost}");
+            assert_eq!(settings.engine, Engine::Local, "{lost}");
+            assert_eq!(settings.cleanup, Cleanup::Basic, "{lost}");
+            assert_eq!(settings.language, "fr");
+        }
+        let (settings, whole) = read(json!({"url": groq}));
+        assert!(whole);
+        assert_eq!(settings.engine, Engine::Cloud, "the person chose this one");
+    }
+
+    #[test]
+    fn a_field_of_a_later_version_is_not_a_problem() {
+        let read = Settings::from_json(r#"{"version": 9, "new": {}, "language": "fr"}"#);
+        let (settings, whole) = read.unwrap();
+        assert!(whole);
+        assert_eq!(settings.language, "fr");
     }
 
     #[test]
