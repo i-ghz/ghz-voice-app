@@ -435,11 +435,16 @@ mod tests {
             coming
         });
         let control = Control::default();
-        let recording = thread::scope(|scope| {
-            scope.spawn(|| stop_after(300, &control, || {}));
-            recorder(vec![first], open).listen(&control, |_| {}, |_, _| {})
-        });
+        let started = Instant::now();
+        // Until the second one is heard after the first, however slow this computer is.
+        let follow = |all: &[f32], _| {
+            if all.len() > SECOND || started.elapsed() > Duration::from_secs(10) {
+                control.stop.store(true, Ordering::Release);
+            }
+        };
+        let recording = recorder(vec![first], open).listen(&control, |_| {}, follow);
         assert_eq!(recording.problem, None);
+        assert_eq!(recording.captures[0].archive.samples().len(), 2 * SECOND);
         let length = recording.sound(0).unwrap().samples.len();
         assert!(length > SECOND * 9 / 10, "{length}");
         assert_eq!(recording.captures.len(), 1);
@@ -564,9 +569,13 @@ mod tests {
             let (recording, lasted) = thread::scope(|scope| {
                 scope.spawn(|| {
                     stop_after(50, &control, || {
+                        // At the pace of a microphone: after a sleep that was too long, it
+                        // gives all that it heard since.
+                        let mut next = Instant::now();
                         for block in after.chunks(160) {
                             hear(block);
-                            thread::sleep(Duration::from_millis(10));
+                            next += Duration::from_millis(10);
+                            thread::sleep(next.saturating_duration_since(Instant::now()));
                         }
                     });
                 });
