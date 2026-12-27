@@ -1,6 +1,6 @@
 [package]
 name = "ghz-voice"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hold a key, talk, and the text is written at the cursor. Dictation for the Mac, on the Mac."
 authors = ["GHZ Creative F.Z.E"]
 license = "MIT"

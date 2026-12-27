@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
 The [check](CONTRIBUTING.md) passes on all of this. What needs a hand on the keyboard is in "Not tried yet", in the [README](README.md#not-tried-yet).
 
