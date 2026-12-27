@@ -94,6 +94,8 @@ pub fn run() {
         .setup(|app| {
             let state = app.state::<AppState>();
             state.front_apps.watch();
+            // The list is then ready for the first dictation. This opens no microphone.
+            std::thread::spawn(audio::devices::names);
             models::delete_parts(&state.store.models());
             let settings = state.settings.lock().clone();
             // Here, not earlier: another GHZ Voice that runs has made this one quit.

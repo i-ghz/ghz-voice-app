@@ -14,12 +14,19 @@ pub struct Archive {
 }
 
 impl Archive {
-    /// `before`: what another microphone heard until now. `rate`: the one of this microphone.
-    pub fn new(before: Vec<f32>, rate: u32) -> Result<Self> {
+    /// `rate`: the one of this microphone.
+    pub fn new(rate: u32) -> Result<Self> {
         Ok(Self {
             converter: Converter::new(rate)?,
-            samples: before,
+            samples: Vec::new(),
         })
+    }
+
+    /// `before`: what another microphone heard until now. Both were open at its end: what this one
+    /// also heard is not there twice.
+    pub fn goes_after(&mut self, before: &[f32]) {
+        let alone = before.len().saturating_sub(self.samples.len());
+        self.samples.splice(..0, before[..alone].iter().copied());
     }
 
     /// At the rate of the microphone.
@@ -59,9 +66,10 @@ mod tests {
 
     #[test]
     fn a_second_microphone_goes_on_where_the_first_stopped() {
-        let mut first = Archive::new(Vec::new(), RATE).unwrap();
+        let mut first = Archive::new(RATE).unwrap();
         first.append(&mut [0.2; 1600]).unwrap();
-        let mut second = Archive::new(first.samples().to_vec(), 48_000).unwrap();
+        let mut second = Archive::new(48_000).unwrap();
+        second.goes_after(first.samples());
         second.append(&mut vec![0.7; 48_000]).unwrap();
         second.finish().unwrap();
         let length = second.samples().len();
@@ -71,8 +79,20 @@ mod tests {
     }
 
     #[test]
+    fn what_two_microphones_heard_together_is_there_once() {
+        let mut late = Archive::new(RATE).unwrap();
+        late.append(&mut [0.7; 100]).unwrap();
+        late.goes_after(&[0.2; 1600]);
+        assert_eq!(late.samples().len(), 1600);
+        assert_eq!(late.samples()[1499..1501], [0.2, 0.7]);
+        // It heard more than the other one.
+        late.goes_after(&[0.2; 50]);
+        assert_eq!(late.samples().len(), 1600);
+    }
+
+    #[test]
     fn a_sample_is_always_a_number_and_the_memory_is_bounded() {
-        let mut archive = Archive::new(Vec::new(), RATE).unwrap();
+        let mut archive = Archive::new(RATE).unwrap();
         archive.append(&mut [f32::NAN, 9.0]).unwrap();
         assert_eq!(archive.samples(), [0.0, 1.0]);
         archive.append(&mut vec![0.1; MOST]).unwrap();

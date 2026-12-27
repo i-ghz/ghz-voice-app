@@ -1,6 +1,7 @@
 //! One recording, from the first word to the sound that is given to a speech model.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -81,12 +82,16 @@ impl Sound {
     }
 }
 
-/// Opens the microphones, to go on after what was heard until now.
-type Open = Box<dyn Fn(&[f32]) -> Result<Vec<Capture>, Failure>>;
+/// The microphones that are being opened, each one as soon as it is.
+type Coming = Receiver<anyhow::Result<Capture>>;
+type Open = Box<dyn Fn() -> Coming>;
 
-/// The microphones, open.
+/// The microphones, open. The first one is enough to listen: the others join it, and nothing that
+/// was said before is lost.
 pub struct Recorder {
     captures: Vec<Capture>,
+    /// `None` when they are all there.
+    coming: Option<Coming>,
     level: Level,
     open: Open,
     clock: Clock,
@@ -104,25 +109,20 @@ impl Recorder {
     pub fn open(microphone: Option<&str>) -> Result<Self, Failure> {
         let level = Level::default();
         let (microphone, shared) = (microphone.map(str::to_owned), level.clone());
-        let open: Open = Box::new(move |before| {
-            let mut problems = Vec::new();
-            let mut captures = Vec::new();
+        let open: Open = Box::new(move || {
+            let (tell, coming) = channel();
             for candidate in devices::candidates(microphone.as_deref()) {
-                match Capture::open(candidate, before.to_vec(), &shared) {
-                    Ok(capture) => captures.push(capture),
-                    Err(error) => problems.push(error.to_string()),
-                }
+                let (tell, level) = (tell.clone(), shared.clone());
+                // One after the other, three microphones took more than a second. When the
+                // recording is over, nobody receives this one: it is dropped, and closed.
+                thread::spawn(move || tell.send(Capture::open(&candidate, &level)));
             }
-            if captures.is_empty() {
-                return Err(Failure::new(
-                    "No microphone could be opened. Choose another one in Settings.",
-                    format!("no microphone: {}", problems.join("; ")),
-                ));
-            }
-            Ok(captures)
+            coming
         });
+        let coming = open();
         Ok(Self {
-            captures: open(&[])?,
+            captures: vec![first(&coming)?],
+            coming: Some(coming),
             level,
             open,
             clock: Clock::now(),
@@ -151,6 +151,7 @@ impl Recorder {
                 break;
             }
             self.captures.iter_mut().for_each(Capture::save);
+            self.join();
             if self.captures.iter().all(|c| c.problem.is_some()) {
                 replaced += 1;
                 if replaced > MOST_REPLACED || !self.replace(control) {
@@ -166,7 +167,8 @@ impl Recorder {
             }
             if now >= follow_at {
                 if let Some(best) = best(&self.captures) {
-                    follow(best.archive.samples(), self.captures.len() == 1);
+                    let is_kept = self.captures.len() == 1 && self.coming.is_none();
+                    follow(best.archive.samples(), is_kept);
                 }
                 follow_at = now + Duration::from_millis(250);
             }
@@ -204,6 +206,25 @@ impl Recorder {
         }
     }
 
+    /// Takes the microphones that are open since the last time. Each one goes on after the best of
+    /// the others, which heard the first words.
+    fn join(&mut self) {
+        while let Some(coming) = &self.coming {
+            match coming.try_recv() {
+                Ok(Ok(mut late)) => {
+                    late.save();
+                    if let Some(best) = best(&self.captures) {
+                        late.archive.goes_after(best.archive.samples());
+                    }
+                    self.captures.push(late);
+                }
+                Ok(Err(error)) => crate::log::note(format!("microphone: {error}")),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.coming = None,
+            }
+        }
+    }
+
     /// The person still talks, and no microphone hears it any more: opens what there is now, after
     /// what was heard. False when there is nothing to open.
     fn replace(&mut self, control: &Control) -> bool {
@@ -211,9 +232,12 @@ impl Recorder {
         let before = best(&self.captures).map(|c| c.archive.samples().to_vec());
         let before = before.unwrap_or_default();
         while !control.is_over() && lost.elapsed() < REPLACE && !self.slept() {
-            if let Ok(captures) = (self.open)(&before) {
+            let coming = (self.open)();
+            if let Ok(mut capture) = first(&coming) {
                 crate::log::note("the recording goes on with another microphone");
-                self.captures = captures;
+                capture.archive.goes_after(&before);
+                self.captures = vec![capture];
+                self.coming = Some(coming);
                 return true;
             }
             thread::sleep(Duration::from_millis(100));
@@ -244,6 +268,21 @@ impl Recorder {
             }
         }
     }
+}
+
+/// Waits for the first microphone that opens.
+fn first(coming: &Coming) -> Result<Capture, Failure> {
+    let mut problems = Vec::new();
+    for opened in coming {
+        match opened {
+            Ok(capture) => return Ok(capture),
+            Err(error) => problems.push(error.to_string()),
+        }
+    }
+    Err(Failure::new(
+        "No microphone could be opened. Choose another one in Settings.",
+        format!("no microphone: {}", problems.join("; ")),
+    ))
 }
 
 /// The end is much weaker than the voice of the last seconds.
@@ -345,6 +384,7 @@ mod tests {
         let level = Level::default();
         Recorder {
             captures,
+            coming: None,
             level,
             open,
             clock: Clock::now(),
@@ -353,7 +393,7 @@ mod tests {
     }
 
     fn nothing_else() -> Open {
-        Box::new(|_| Err(Failure::new("", "")))
+        Box::new(|| channel().1)
     }
 
     fn stop_after(ms: u64, control: &Control, then: impl FnOnce()) {
@@ -383,14 +423,16 @@ mod tests {
         let first = Capture::pretend(16_000, &voice(0.1, SECOND));
         first.unplug();
         let tries = Mutex::new(0);
-        let open: Open = Box::new(move |before| {
+        let open: Open = Box::new(move || {
             let mut tries = tries.lock().unwrap();
             *tries += 1;
-            if *tries == 1 {
-                return Err(Failure::new("", "")); // macOS still changes the list
+            let (tell, coming) = channel();
+            // The first time, macOS still changes the list.
+            if *tries > 1 {
+                let more = Capture::pretend(16_000, &voice(0.1, SECOND));
+                tell.send(Ok(more)).unwrap();
             }
-            let more = voice(0.1, SECOND);
-            Ok(vec![Capture::pretend_more(before.to_vec(), &more).0])
+            coming
         });
         let control = Control::default();
         let recording = thread::scope(|scope| {
@@ -399,14 +441,58 @@ mod tests {
         });
         assert_eq!(recording.problem, None);
         let length = recording.sound(0).unwrap().samples.len();
-        assert!(length > SECOND * 19 / 10, "{length}");
+        assert!(length > SECOND * 9 / 10, "{length}");
+        assert_eq!(recording.captures.len(), 1);
+    }
+
+    #[test]
+    fn the_first_microphone_that_opens_is_enough_to_listen() {
+        let (tell, coming) = channel();
+        tell.send(Err(anyhow::anyhow!("busy"))).unwrap();
+        tell.send(Ok(Capture::pretend(16_000, &[0.1; 800]))).unwrap();
+        // The others still open: this does not wait for them.
+        assert!(first(&coming).is_ok());
+
+        tell.send(Err(anyhow::anyhow!("gone"))).unwrap();
+        drop(tell);
+        assert_eq!(first(&coming).err().unwrap().logged, "no microphone: gone");
+    }
+
+    #[test]
+    fn a_microphone_that_opens_late_has_the_first_words_of_the_others() {
+        let (tell, coming) = channel();
+        let near = Capture::pretend(16_000, &voice(0.5, SECOND));
+        let mut recorder = recorder(
+            vec![Capture::pretend(16_000, &voice(0.05, 2 * SECOND))],
+            nothing_else(),
+        );
+        recorder.coming = Some(coming);
+        let control = Control::default();
+        let mut kept = Vec::new();
+        let recording = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(400));
+                tell.send(Ok(near)).unwrap();
+                drop(tell);
+                stop_after(400, &control, || {});
+            });
+            recorder.listen(&control, |_| {}, |_, is_kept| kept.push(is_kept))
+        });
+        assert_eq!(recording.captures.len(), 2);
+        // The near one hears the voice best: its sound also has the second before it.
+        let sound = recording.sound(0).unwrap();
+        assert_eq!(sound.samples.len(), 2 * SECOND);
+        let near = &recording.captures[1].archive;
+        assert_eq!(near.samples()[SECOND - 4800], 0.05);
+        assert_eq!(near.samples()[SECOND], 0.5);
+        assert!(!kept[0], "another one can still be the best");
     }
 
     #[test]
     fn a_lock_closes_the_microphone_without_the_end_of_the_last_word() {
         // While the person talks, then when the key is up and the last word goes on.
         for is_asked in [false, true] {
-            let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.2, SECOND));
+            let (capture, hear) = Capture::pretend_more(&voice(0.2, SECOND));
             let control = Control::default();
             control.stop.store(is_asked, Ordering::Release);
             let started = Instant::now();
@@ -430,11 +516,11 @@ mod tests {
         // At the start, then in the middle of the last word. A microphone that goes on talks to
         // nobody: what it hears after the sleep is not kept.
         for (is_there, is_asked) in [(true, false), (false, false), (true, true)] {
-            let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.1, SECOND));
+            let (capture, hear) = Capture::pretend_more(&voice(0.1, SECOND));
             if !is_there {
                 capture.unplug(); // it went away with the sleep
             }
-            let open: Open = Box::new(|_| panic!("nobody asked for a microphone"));
+            let open: Open = Box::new(|| panic!("nobody asked for a microphone"));
             let mut recorder = recorder(vec![capture], open);
             recorder.clock = Clock::before_a_sleep();
             let control = Control::default();
@@ -472,7 +558,7 @@ mod tests {
     fn the_end_of_the_last_word_is_kept_when_the_key_comes_up_too_soon() {
         // Per block of 10 ms after the key: how loud, and how much of it must be there.
         let record = |after: Vec<f32>| {
-            let (capture, hear) = Capture::pretend_more(Vec::new(), &voice(0.2, SECOND));
+            let (capture, hear) = Capture::pretend_more(&voice(0.2, SECOND));
             let control = Control::default();
             let (recording, lasted) = thread::scope(|scope| {
                 scope.spawn(|| {

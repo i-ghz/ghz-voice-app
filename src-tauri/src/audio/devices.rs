@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use cpal::traits::{DeviceTrait, HostTrait};
+use parking_lot::Mutex;
 
 /// More would be slow to open, and nobody has more real ones.
 const MOST_CANDIDATES: usize = 4;
@@ -53,6 +54,7 @@ const BUILT_IN: &[&str] = &[
 /// How macOS starts the name of its own microphone in other languages.
 const BUILT_IN_STARTS: &[&str] = &["mikrofon", "micrófono", "microfono", "マイク"];
 
+#[derive(Clone)]
 pub struct Candidate {
     pub device: cpal::Device,
     pub name: String,
@@ -88,14 +90,83 @@ pub fn candidates(chosen: Option<&str>) -> Vec<Candidate> {
         .collect()
 }
 
+/// The list of the last time, and what macOS had then. Making it takes a fifth of a second, and the
+/// person already talks.
+static LAST: Mutex<Option<(Vec<u32>, Vec<Candidate>)>> = Mutex::new(None);
+
 fn all() -> Vec<Candidate> {
+    // Before the list: what is plugged in meanwhile is then seen the next time.
+    let now = ids();
+    let mut last = LAST.lock();
+    if let Some((_, all)) = last.as_ref().filter(|(then, _)| Some(then) == now.as_ref()) {
+        return all.clone();
+    }
     let devices = cpal::default_host().input_devices().into_iter().flatten();
-    devices
+    let all: Vec<_> = devices
         .filter_map(|device| {
             let name = device.name().ok()?;
             Some(Candidate { device, name })
         })
-        .collect()
+        .collect();
+    *last = now.map(|now| (now, all.clone()));
+    all
+}
+
+/// The numbers that macOS gives to what is plugged in. They change with it, and asking for them
+/// costs nothing. `None`: nobody knows, so the list is made again.
+#[cfg(target_os = "macos")]
+fn ids() -> Option<Vec<u32>> {
+    use std::ffi::c_void;
+    use std::ptr::null;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectGetPropertyDataSize(
+            object: u32,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: *mut u32,
+        ) -> i32;
+        fn AudioObjectGetPropertyData(
+            object: u32,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: *mut u32,
+            data: *mut c_void,
+        ) -> i32;
+    }
+    const SYSTEM: u32 = 1; // kAudioObjectSystemObject
+    let devices = Address {
+        selector: u32::from_be_bytes(*b"dev#"), // kAudioHardwarePropertyDevices
+        scope: u32::from_be_bytes(*b"glob"),
+        element: 0,
+    };
+    let each = size_of::<u32>();
+    let mut size = 0;
+    let status =
+        unsafe { AudioObjectGetPropertyDataSize(SYSTEM, &devices, 0, null(), &mut size) };
+    if status != 0 {
+        return None;
+    }
+    let mut ids = vec![0_u32; size as usize / each];
+    size = (ids.len() * each) as u32;
+    let to = ids.as_mut_ptr().cast();
+    let status = unsafe { AudioObjectGetPropertyData(SYSTEM, &devices, 0, null(), &mut size, to) };
+    ids.truncate(size as usize / each);
+    (status == 0).then_some(ids)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ids() -> Option<Vec<u32>> {
+    None
 }
 
 fn names_of(devices: &[Candidate]) -> Vec<String> {

@@ -131,13 +131,19 @@ impl Pace {
     }
 }
 
+/// A stream that can go from the thread that opens it to the one that listens. cpal 0.15 forbids
+/// it on every system because of Android; its later versions allow it on macOS and Linux.
+struct Stream(cpal::Stream);
+
+unsafe impl Send for Stream {}
+
 pub struct Capture {
     rate: u32,
     pub archive: Archive,
     /// Why it stopped by itself, for the person. What it heard before is kept.
     pub problem: Option<&'static str>,
     inbox: Arc<Inbox>,
-    stream: Option<cpal::Stream>,
+    stream: Option<Stream>,
     /// When samples came for the last time.
     fed_at: Instant,
     /// From the first samples.
@@ -145,12 +151,12 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// Opens the microphone and starts to listen. `before`: what was heard until now.
-    pub fn open(candidate: Candidate, before: Vec<f32>, level: &Level) -> Result<Self> {
+    /// Opens the microphone and starts to listen. An interface in USB takes half a second to wake up.
+    pub fn open(candidate: &Candidate, level: &Level) -> Result<Self> {
         let device = &candidate.device;
         let config = device.default_input_config()?;
         let rate = config.sample_rate().0;
-        let archive = Archive::new(before, rate)?;
+        let archive = Archive::new(rate)?;
         let inbox = Arc::new(Inbox::new());
         let stream = match config.sample_format() {
             SampleFormat::F32 => listen::<f32>(device, &config, |s| s, &inbox, level),
@@ -175,11 +181,11 @@ impl Capture {
             archive,
             problem: None,
             inbox,
-            stream: Some(stream),
+            stream: Some(Stream(stream)),
             fed_at: Instant::now(),
             pace: None,
         };
-        if let Some(Err(error)) = capture.stream.as_ref().map(StreamTrait::play) {
+        if let Some(Err(error)) = capture.stream.as_ref().map(|stream| stream.0.play()) {
             capture.close();
             return Err(error.into());
         }
@@ -234,7 +240,7 @@ impl Capture {
     pub fn close(&mut self) {
         self.inbox.open.store(false, Ordering::Release);
         if let Some(stream) = self.stream.take() {
-            let _ = stream.pause();
+            let _ = stream.0.pause();
         }
     }
 }
@@ -278,7 +284,7 @@ impl Capture {
         inbox.waiting.lock().extend_from_slice(samples);
         Self {
             rate,
-            archive: Archive::new(Vec::new(), rate).unwrap(),
+            archive: Archive::new(rate).unwrap(),
             problem: None,
             inbox: Arc::new(inbox),
             stream: None,
@@ -287,10 +293,9 @@ impl Capture {
         }
     }
 
-    /// Goes on after `before`, and can be told more from another thread.
-    pub fn pretend_more(before: Vec<f32>, samples: &[f32]) -> (Self, impl Fn(&[f32]) + Send) {
-        let mut capture = Self::pretend(16_000, samples);
-        capture.archive = Archive::new(before, 16_000).unwrap();
+    /// The same, and it can be told more from another thread.
+    pub fn pretend_more(samples: &[f32]) -> (Self, impl Fn(&[f32]) + Send) {
+        let capture = Self::pretend(16_000, samples);
         let inbox = capture.inbox.clone();
         let hear = move |samples: &[f32]| {
             inbox.receive(samples, 1, |s| s, &Level::default(), &mut Vec::new())
