@@ -48,6 +48,10 @@ The window:
 - The settings show the version.
 - A long history is drawn and searched faster.
 
+The build:
+
+- The app is about 1 MB bigger. The new whisper.cpp needs a function that the link-time optimisation of Rust drops, so that optimisation is off.
+
 If you had version 0.1:
 
 - At its first start, the app takes away, once, what 0.1 left: its log, which could hold dictated words, the keys in its settings, and the account of its server in the keychain. The log stays when each of its lines is one that 0.2.0 writes. In doubt, it goes away. If macOS would have to ask you something for the keychain, that part stays there, and no window opens.

@@ -71,5 +71,7 @@ zbus = "5"
 
 [profile.release]
 codegen-units = 1
-lto = true
+# Not "thin" nor true: whisper.cpp asks for the version of macOS with a function that Rust has, and
+# these two drop it before the link. https://github.com/rust-lang/rust/issues/164915
+lto = "off"
 strip = true

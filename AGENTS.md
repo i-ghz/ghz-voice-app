@@ -149,6 +149,7 @@ scripts/                  check, check-public, bench, notices, pictures, serve (
 - The model is loaded when the app starts and when a recording starts, and goes away after two minutes without one: `Whisper` in `local.rs`. The state of whisper.cpp is kept with it between two dictations.
 - Finding the language takes Whisper as long as reading thirty seconds of sound, and the time after the key was mostly that. `ahead.rs` does it while the person talks.
 - Do not shorten what Whisper reads with `audio_ctx`. It is three to four times faster, and it was tried: it repeats sentences, invents some on a short word, and translates.
+- `lto` stays off in `Cargo.toml`. With it, `npm run build` ends with "Undefined symbols: ___isPlatformVersionAtLeast", and `npm run check` does not see it: [Rust 164915](https://github.com/rust-lang/rust/issues/164915).
 - whisper.cpp stops the whole program on some errors, and Rust cannot catch it. That is why `open` in `local.rs` looks at the size of a model first, and why `GGML_METAL_NO_RESIDENCY` is set: without it, the app would stop with an error each time it quits with a model loaded.
 - macOS can go on calling the callback of a microphone that was closed. `Inbox::open` in `capture.rs` is there for that. Without it the memory grew by gigabytes. For the same reason, macOS can say that a microphone was unplugged for recordings that are over.
 - AppKit stops the program when two threads use a clipboard at the same time, even two different ones. Everything in `paste.rs` goes through `Board`, which holds `ONE_THREAD`.
